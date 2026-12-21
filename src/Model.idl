@@ -1,0 +1,525 @@
+-- What Discord's objects are, as far as a bot usually looks: users,
+-- messages, channels, guilds, embeds and interactions, each read from its
+-- JSON with what it does not name kept in `raw`.
+--
+-- An id -- a snowflake -- is a `String`, as Discord sends it: a 64-bit
+-- number that JavaScript could not hold.
+--
+-- Several of these records share field names (`id`, `raw`, `name`...), so
+-- where more than one of them is in scope a field is read with its record's
+-- name: `Message.id m`, `User.username u`.
+
+use Std.Json as J
+use Std.Json (Json)
+use Std.Maybe as M
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Murmur.Decode (field, str, optStr, int, bool, list, obj, strs, object, nonEmpty, string, integer, boolean)
+use Murmur.Secret as Secret
+use Murmur.Secret (Token, debugToken, sameToken)
+use Std.Tuple (fst, snd)
+
+-- A snowflake.
+@pub
+Id : Type
+Id = String
+
+-- `Name { a = .., b = .. }`: how a record is debugged here.
+@pub
+debugRecord : String -> List (String, String) -> String
+debugRecord name fields = name ++ " { " ++ debugFields fields ++ " }"
+
+debugFields : List (String, String) -> String
+debugFields Nil = ""
+debugFields ((k, v) :: Nil) = k ++ " = " ++ v
+debugFields ((k, v) :: rest) = k ++ " = " ++ v ++ ", " ++ debugFields rest
+
+-- --- users -------------------------------------------------------------------
+
+@pub
+record User = { id : Id, username : String, globalName : String, bot : Bool, raw : Json }
+
+@pub
+debugUser : User -> String
+debugUser u =
+  debugRecord "User" (("id", debug (User.id u)) :: ("username", debug (User.username u)) :: ("globalName", debug (User.globalName u)) :: ("bot", debug (User.bot u)) :: ("raw", debug (User.raw u)) :: Nil)
+
+instance Debug User where
+  debug u = debugUser u
+
+@pub
+eqUser : User -> User -> Bool
+eqUser a b =
+  User.id a == User.id b and User.username a == User.username b and User.globalName a == User.globalName b and User.bot a == User.bot b and User.raw a == User.raw b
+
+instance PartialEq User where
+  a == b = eqUser a b
+
+@pub
+userOf : Json -> User
+userOf v =
+  User { id = str "id" v, username = str "username" v, globalName = str "global_name" v, bot = bool "bot" v, raw = v }
+
+-- How a user is mentioned in a message: `<@id>`.
+@pub
+mention : User -> String
+mention u = "<@${User.id u}>"
+
+-- The name to call a user by: the global name if there is one.
+@pub
+displayName : User -> String
+displayName u = if User.globalName u == "" then User.username u else User.globalName u
+
+-- --- embeds ------------------------------------------------------------------
+
+-- A rich embed. Build one with `embed` and the `with…` functions:
+--
+--   withField "Uptime" "3 days" True (withColor 5763719 (withDescription "All good" (withTitle "Status" embed)))
+@pub
+record Embed = { title : String, description : String, url : String, color : Int, fields : Vector EmbedField, footer : String, image : String, thumbnail : String, author : String, timestamp : String }
+
+@pub
+record EmbedField = { name : String, value : String, inline : Bool }
+
+debugEmbedField : EmbedField -> String
+debugEmbedField f =
+  debugRecord "EmbedField" (("name", debug (EmbedField.name f)) :: ("value", debug (EmbedField.value f)) :: ("inline", debug (EmbedField.inline f)) :: Nil)
+
+instance Debug EmbedField where
+  debug f = debugEmbedField f
+
+eqEmbedField : EmbedField -> EmbedField -> Bool
+eqEmbedField a b =
+  EmbedField.name a == EmbedField.name b and EmbedField.value a == EmbedField.value b and EmbedField.inline a == EmbedField.inline b
+
+instance PartialEq EmbedField where
+  a == b = eqEmbedField a b
+
+@pub
+debugEmbed : Embed -> String
+debugEmbed e =
+  debugRecord "Embed" (("title", debug (Embed.title e)) :: ("description", debug (Embed.description e)) :: ("url", debug (Embed.url e)) :: ("color", debug (Embed.color e)) :: ("fields", V.showWith debugEmbedField (Embed.fields e)) :: ("footer", debug (Embed.footer e)) :: ("image", debug (Embed.image e)) :: ("thumbnail", debug (Embed.thumbnail e)) :: ("author", debug (Embed.author e)) :: ("timestamp", debug (Embed.timestamp e)) :: Nil)
+
+instance Debug Embed where
+  debug e = debugEmbed e
+
+@pub
+eqEmbed : Embed -> Embed -> Bool
+eqEmbed a b =
+  Embed.title a == Embed.title b and Embed.description a == Embed.description b and Embed.url a == Embed.url b and Embed.color a == Embed.color b and V.equalBy eqEmbedField (Embed.fields a) (Embed.fields b) and Embed.footer a == Embed.footer b and Embed.image a == Embed.image b and Embed.thumbnail a == Embed.thumbnail b and Embed.author a == Embed.author b and Embed.timestamp a == Embed.timestamp b
+
+instance PartialEq Embed where
+  a == b = eqEmbed a b
+
+-- An embed with nothing in it.
+@pub
+embed : Embed
+embed =
+  Embed { title = "", description = "", url = "", color = 0 - 1, fields = V.empty, footer = "", image = "", thumbnail = "", author = "", timestamp = "" }
+
+-- `e` with each field as `f` makes it from the old: the one way to change
+-- an embed, its fields' names being shared with other records here.
+rebuild
+   : Embed
+  -> String
+  -> String
+  -> String
+  -> Int
+  -> Vector EmbedField
+  -> String
+  -> String
+  -> String
+  -> String
+  -> String
+  -> Embed
+rebuild e title description url color fields footer image thumbnail author timestamp =
+  Embed { title = title, description = description, url = url, color = color, fields = fields, footer = footer, image = image, thumbnail = thumbnail, author = author, timestamp = timestamp }
+
+@pub
+withTitle : String -> Embed -> Embed
+withTitle t e =
+  rebuild e t (Embed.description e) (Embed.url e) (Embed.color e) (Embed.fields e) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
+
+@pub
+withDescription : String -> Embed -> Embed
+withDescription d e =
+  rebuild e (Embed.title e) d (Embed.url e) (Embed.color e) (Embed.fields e) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
+
+@pub
+withUrl : String -> Embed -> Embed
+withUrl u e =
+  rebuild e (Embed.title e) (Embed.description e) u (Embed.color e) (Embed.fields e) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
+
+-- The colour of the bar down its side, as 0xRRGGBB (written in decimal).
+@pub
+withColor : Int -> Embed -> Embed
+withColor c e =
+  rebuild e (Embed.title e) (Embed.description e) (Embed.url e) c (Embed.fields e) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
+
+@pub
+withField : String -> String -> Bool -> Embed -> Embed
+withField name value inline e =
+  let
+    f = EmbedField { name = name, value = value, inline = inline }
+  in rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (V.pushBack (Embed.fields e) f) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
+
+@pub
+withFooter : String -> Embed -> Embed
+withFooter x e =
+  rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (Embed.fields e) x (Embed.image e) (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
+
+@pub
+withImage : String -> Embed -> Embed
+withImage x e =
+  rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (Embed.fields e) (Embed.footer e) x (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
+
+@pub
+withThumbnail : String -> Embed -> Embed
+withThumbnail x e =
+  rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (Embed.fields e) (Embed.footer e) (Embed.image e) x (Embed.author e) (Embed.timestamp e)
+
+@pub
+withAuthor : String -> Embed -> Embed
+withAuthor x e =
+  rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (Embed.fields e) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) x (Embed.timestamp e)
+
+@pub
+withTimestamp : String -> Embed -> Embed
+withTimestamp x e =
+  rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (Embed.fields e) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) x
+
+named : String -> String -> Maybe Json
+named key value =
+  if value == "" then Nothing else Just (J.jObject (V.singleton (key, J.jString value)))
+
+fieldJson : EmbedField -> Json
+fieldJson f =
+  J.jObject (V.fromList (("name", J.jString (EmbedField.name f)) :: ("value", J.jString (EmbedField.value f)) :: ("inline", J.jBool (EmbedField.inline f)) :: Nil))
+
+-- An embed as Discord takes it.
+@pub
+embedJson : Embed -> Json
+embedJson e =
+  object (
+    ("title", nonEmpty (Embed.title e))
+      :: ("description", nonEmpty (Embed.description e))
+      :: ("url", nonEmpty (Embed.url e))
+      :: ("color", if Embed.color e < 0 then Nothing else integer (Embed.color e))
+      :: ("timestamp", nonEmpty (Embed.timestamp e))
+      :: ("footer", named "text" (Embed.footer e))
+      :: ("image", named "url" (Embed.image e))
+      :: ("thumbnail", named "url" (Embed.thumbnail e))
+      :: ("author", named "name" (Embed.author e))
+      :: ("fields", if V.isEmpty (Embed.fields e)
+        then Nothing
+        else Just (J.jArray (V.map fieldJson (Embed.fields e))))
+      :: Nil)
+
+fieldOf : Json -> EmbedField
+fieldOf f = EmbedField { name = str "name" f, value = str "value" f, inline = bool "inline" f }
+
+@pub
+embedOf : Json -> Embed
+embedOf v =
+  Embed {
+    title = str "title" v,
+    description = str "description" v,
+    url = str "url" v,
+    color = M.withDefault (0 - 1) (M.andThen J.asInt (field "color" v)),
+    fields = V.map fieldOf (list "fields" v),
+    footer = str "text" (obj "footer" v),
+    image = str "url" (obj "image" v),
+    thumbnail = str "url" (obj "thumbnail" v),
+    author = str "name" (obj "author" v),
+    timestamp = str "timestamp" v
+    }
+
+-- --- messages ----------------------------------------------------------------
+
+-- `mentions` are the users it mentions; `replyTo` the message it replies to,
+-- where it does; `guildId` is `Nothing` in a direct message.
+@pub
+record Message = { id : Id, channelId : Id, guildId : Maybe Id, author : User, content : String, embeds : Vector Embed, mentions : Vector User, replyTo : Maybe Id, timestamp : String, raw : Json }
+
+@pub
+debugMessage : Message -> String
+debugMessage m =
+  debugRecord "Message" (("id", debug (Message.id m)) :: ("channelId", debug (Message.channelId m)) :: ("guildId", debug (Message.guildId m)) :: ("author", debugUser (Message.author m)) :: ("content", debug (Message.content m)) :: ("embeds", V.showWith debugEmbed (Message.embeds m)) :: ("mentions", V.showWith debugUser (Message.mentions m)) :: ("replyTo", debug (Message.replyTo m)) :: ("timestamp", debug (Message.timestamp m)) :: ("raw", debug (Message.raw m)) :: Nil)
+
+instance Debug Message where
+  debug m = debugMessage m
+
+@pub
+eqMessage : Message -> Message -> Bool
+eqMessage a b =
+  Message.id a == Message.id b and Message.channelId a == Message.channelId b and Message.guildId a == Message.guildId b and eqUser (Message.author a) (Message.author b) and Message.content a == Message.content b and V.equalBy eqEmbed (Message.embeds a) (Message.embeds b) and V.equalBy eqUser (Message.mentions a) (Message.mentions b) and Message.replyTo a == Message.replyTo b and Message.timestamp a == Message.timestamp b and Message.raw a == Message.raw b
+
+instance PartialEq Message where
+  a == b = eqMessage a b
+
+@pub
+messageOf : Json -> Message
+messageOf v =
+  Message {
+    id = str "id" v,
+    channelId = str "channel_id" v,
+    guildId = optStr "guild_id" v,
+    author = userOf (obj "author" v),
+    content = str "content" v,
+    embeds = V.map embedOf (list "embeds" v),
+    mentions = V.map userOf (list "mentions" v),
+    replyTo = optStr "message_id" (obj "message_reference" v),
+    timestamp = str "timestamp" v,
+    raw = v
+    }
+
+-- What a bot sends: text, embeds, and how it goes. Build one with `text` or
+-- `embeds` and the `with…` functions:
+--
+--   ephemeral (text "pong")
+--   withText "also this" (embeds (V.singleton (withTitle "Hi" embed)))
+--
+-- `ephemeral`: seen only by the user an interaction came from. `pings`:
+-- whether mentions in it ping anyone -- off by default, since a bot that
+-- echoes what it is sent should not be made to ping @everyone. `replyTo`:
+-- the message this replies to.
+@pub
+record Content = { text : String, embeds : Vector Embed, ephemeral : Bool, pings : Bool, replyTo : Maybe Id, tts : Bool }
+
+@pub
+debugContent : Content -> String
+debugContent c =
+  debugRecord "Content" (("text", debug (Content.text c)) :: ("embeds", V.showWith debugEmbed (Content.embeds c)) :: ("ephemeral", debug (Content.ephemeral c)) :: ("pings", debug (Content.pings c)) :: ("replyTo", debug (Content.replyTo c)) :: ("tts", debug (Content.tts c)) :: Nil)
+
+instance Debug Content where
+  debug c = debugContent c
+
+@pub
+eqContent : Content -> Content -> Bool
+eqContent a b =
+  Content.text a == Content.text b and V.equalBy eqEmbed (Content.embeds a) (Content.embeds b) and Content.ephemeral a == Content.ephemeral b and Content.pings a == Content.pings b and Content.replyTo a == Content.replyTo b and Content.tts a == Content.tts b
+
+instance PartialEq Content where
+  a == b = eqContent a b
+
+-- A message of `t`.
+@pub
+text : String -> Content
+text t =
+  Content { text = t, embeds = V.empty, ephemeral = False, pings = False, replyTo = Nothing, tts = False }
+
+-- A message of embeds.
+@pub
+embeds : Vector Embed -> Content
+embeds es =
+  Content { text = "", embeds = es, ephemeral = False, pings = False, replyTo = Nothing, tts = False }
+
+@pub
+withText : String -> Content -> Content
+withText t c =
+  Content { text = t, embeds = Content.embeds c, ephemeral = Content.ephemeral c, pings = Content.pings c, replyTo = Content.replyTo c, tts = Content.tts c }
+
+@pub
+withEmbed : Embed -> Content -> Content
+withEmbed e c =
+  Content { text = Content.text c, embeds = V.pushBack (Content.embeds c) e, ephemeral = Content.ephemeral c, pings = Content.pings c, replyTo = Content.replyTo c, tts = Content.tts c }
+
+@pub
+ephemeral : Content -> Content
+ephemeral c =
+  Content { text = Content.text c, embeds = Content.embeds c, ephemeral = True, pings = Content.pings c, replyTo = Content.replyTo c, tts = Content.tts c }
+
+-- Let the mentions in it ping who they name.
+@pub
+pinging : Content -> Content
+pinging c =
+  Content { text = Content.text c, embeds = Content.embeds c, ephemeral = Content.ephemeral c, pings = True, replyTo = Content.replyTo c, tts = Content.tts c }
+
+@pub
+replyingTo : Id -> Content -> Content
+replyingTo id c =
+  Content { text = Content.text c, embeds = Content.embeds c, ephemeral = Content.ephemeral c, pings = Content.pings c, replyTo = Just id, tts = Content.tts c }
+
+-- The flag that makes a message ephemeral.
+ephemeralFlag : Int
+ephemeralFlag = 64
+
+noPings : Json
+noPings = J.jObject (V.singleton ("parse", J.jArray V.empty))
+
+referenceTo : Id -> Json
+referenceTo id =
+  J.jObject (V.fromList (("message_id", J.jString id) :: ("fail_if_not_exists", J.jBool False) :: Nil))
+
+-- Content as a message create or edit body takes it.
+@pub
+contentJson : Content -> Json
+contentJson c =
+  object (
+    ("content", string (Content.text c))
+      :: ("embeds", Just (J.jArray (V.map embedJson (Content.embeds c))))
+      :: ("tts", if Content.tts c then boolean True else Nothing)
+      :: ("flags", if Content.ephemeral c then integer ephemeralFlag else Nothing)
+      :: ("allowed_mentions", if Content.pings c then Nothing else Just noPings)
+      :: ("message_reference", M.map referenceTo (Content.replyTo c))
+      :: Nil)
+
+-- --- channels and guilds -----------------------------------------------------
+
+-- `kind` is Discord's channel type: 0 a text channel, 1 a DM, 2 voice, 4 a
+-- category, 5 announcements, 11 a thread, 15 a forum...
+@pub
+record Channel = { id : Id, kind : Int, guildId : Maybe Id, name : String, topic : String, raw : Json }
+
+@pub
+debugChannel : Channel -> String
+debugChannel c =
+  debugRecord "Channel" (("id", debug (Channel.id c)) :: ("kind", debug (Channel.kind c)) :: ("guildId", debug (Channel.guildId c)) :: ("name", debug (Channel.name c)) :: ("topic", debug (Channel.topic c)) :: ("raw", debug (Channel.raw c)) :: Nil)
+
+instance Debug Channel where
+  debug c = debugChannel c
+
+@pub
+eqChannel : Channel -> Channel -> Bool
+eqChannel a b =
+  Channel.id a == Channel.id b and Channel.kind a == Channel.kind b and Channel.guildId a == Channel.guildId b and Channel.name a == Channel.name b and Channel.topic a == Channel.topic b and Channel.raw a == Channel.raw b
+
+instance PartialEq Channel where
+  a == b = eqChannel a b
+
+@pub
+channelOf : Json -> Channel
+channelOf v =
+  Channel { id = str "id" v, kind = int "type" v, guildId = optStr "guild_id" v, name = str "name" v, topic = str "topic" v, raw = v }
+
+-- `unavailable`: whether Discord says it cannot be reached just now.
+@pub
+record Guild = { id : Id, name : String, ownerId : Id, unavailable : Bool, raw : Json }
+
+@pub
+debugGuild : Guild -> String
+debugGuild g =
+  debugRecord "Guild" (("id", debug (Guild.id g)) :: ("name", debug (Guild.name g)) :: ("ownerId", debug (Guild.ownerId g)) :: ("unavailable", debug (Guild.unavailable g)) :: ("raw", debug (Guild.raw g)) :: Nil)
+
+instance Debug Guild where
+  debug g = debugGuild g
+
+@pub
+eqGuild : Guild -> Guild -> Bool
+eqGuild a b =
+  Guild.id a == Guild.id b and Guild.name a == Guild.name b and Guild.ownerId a == Guild.ownerId b and Guild.unavailable a == Guild.unavailable b and Guild.raw a == Guild.raw b
+
+instance PartialEq Guild where
+  a == b = eqGuild a b
+
+@pub
+guildOf : Json -> Guild
+guildOf v =
+  Guild { id = str "id" v, name = str "name" v, ownerId = str "owner_id" v, unavailable = bool "unavailable" v, raw = v }
+
+-- --- interactions ------------------------------------------------------------
+
+-- What started an interaction.
+@derive(Debug, PartialEq)
+@pub
+data InteractionKind = Ping | Command | Component | Autocomplete | Modal | Unknown Int
+
+-- Whether an interaction is a command's.
+@pub
+isCommand : Interaction -> Bool
+isCommand i =
+  case Interaction.kind i of
+    InteractionKind.Command -> True
+    _ -> False
+
+-- An interaction's kind as it is written, and as Discord numbers it.
+debugKind : InteractionKind -> String
+debugKind k =
+  case k of
+    InteractionKind.Unknown n -> "Unknown ${n}"
+    _ ->
+      case kindCode k of
+        1 -> "Ping"
+        2 -> "Command"
+        3 -> "Component"
+        4 -> "Autocomplete"
+        _ -> "Modal"
+
+kindCode : InteractionKind -> Int
+kindCode k =
+  case k of
+    InteractionKind.Ping -> 1
+    InteractionKind.Command -> 2
+    InteractionKind.Component -> 3
+    InteractionKind.Autocomplete -> 4
+    InteractionKind.Modal -> 5
+    InteractionKind.Unknown n -> n
+
+@pub
+interactionKind : Int -> InteractionKind
+interactionKind n =
+  case n of
+    1 -> InteractionKind.Ping
+    2 -> InteractionKind.Command
+    3 -> InteractionKind.Component
+    4 -> InteractionKind.Autocomplete
+    5 -> InteractionKind.Modal
+    _ -> InteractionKind.Unknown n
+
+-- A slash command used, a button pressed: what Discord sends as
+-- INTERACTION_CREATE. Its token, which answers it for fifteen minutes, is a
+-- `Token` and shows as one; `raw` has it taken out. `user` is who used it:
+-- the member's user in a guild, the user in a DM. `name` is the command's
+-- name, and `options` the options it was given, as Discord sent them:
+-- `Murmur.Command` reads them by the command's declaration.
+@pub
+record Interaction = { id : Id, applicationId : Id, kind : InteractionKind, token : Token, guildId : Maybe Id, channelId : Id, user : User, name : String, options : Vector Json, raw : Json }
+
+@pub
+debugInteraction : Interaction -> String
+debugInteraction i =
+  debugRecord "Interaction" (("id", debug (Interaction.id i)) :: ("applicationId", debug (Interaction.applicationId i)) :: ("kind", debugKind (Interaction.kind i)) :: ("token", debugToken (Interaction.token i)) :: ("guildId", debug (Interaction.guildId i)) :: ("channelId", debug (Interaction.channelId i)) :: ("user", debugUser (Interaction.user i)) :: ("name", debug (Interaction.name i)) :: ("options", debug (Interaction.options i)) :: ("raw", debug (Interaction.raw i)) :: Nil)
+
+instance Debug Interaction where
+  debug i = debugInteraction i
+
+@pub
+eqInteraction : Interaction -> Interaction -> Bool
+eqInteraction a b =
+  Interaction.id a == Interaction.id b and Interaction.applicationId a == Interaction.applicationId b and kindCode (Interaction.kind a) == kindCode (Interaction.kind b) and sameToken (Interaction.token a) (Interaction.token b) and Interaction.guildId a == Interaction.guildId b and Interaction.channelId a == Interaction.channelId b and eqUser (Interaction.user a) (Interaction.user b) and Interaction.name a == Interaction.name b and Interaction.options a == Interaction.options b and Interaction.raw a == Interaction.raw b
+
+instance PartialEq Interaction where
+  a == b = eqInteraction a b
+
+@pub
+interactionOf : Json -> Interaction
+interactionOf v =
+  let
+    d = obj "data" v
+  in let
+    member = obj "member" v
+  in let
+    who =
+      case field "user" member of
+        Just u -> u
+        Nothing -> obj "user" v
+  in Interaction {
+    id = str "id" v,
+    applicationId = str "application_id" v,
+    kind = interactionKind (int "type" v),
+    token = Secret.token (str "token" v),
+    guildId = optStr "guild_id" v,
+    channelId = str "channel_id" v,
+    user = userOf who,
+    name = str "name" d,
+    options = list "options" d,
+    raw = without "token" v
+    }
+
+-- `v` without its field `key`.
+without : String -> Json -> Json
+without key v =
+  case J.asObject v of
+    Just fields -> J.jObject (V.filter (\f -> fst f != key) fields)
+    Nothing -> v

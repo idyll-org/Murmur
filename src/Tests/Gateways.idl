@@ -1,0 +1,667 @@
+-- A bot run against a fake gateway that plays a script: identifying,
+-- heartbeats and their ACKs, RECONNECT and RESUME, INVALID_SESSION, a
+-- zombie connection, slash commands answered through a fake API, and a bot
+-- that stops itself.
+
+use Std.Test (assertEq, assertTrue, assertFalse, failWith)
+use Std.String as S
+use Std.Json as J
+use Std.Json (Json)
+use Std.Net (Listener)
+use Std.Http as Http
+use Std.Http (Request)
+use Std.Stm as Stm
+use Std.Thread as Thread
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Tuple (fst, snd)
+use WebSocket as Ws
+use WebSocket (Socket, requestTarget)
+use Murmur.Bot.*
+use Murmur.Event (Event, eventName)
+use Murmur.Event.Event.*
+use Murmur.Intent.Intent.*
+use Murmur.Context (Context, stop, setPresence)
+use Murmur.Command (Command, slash, withOption, stringOption, required, argText)
+use Murmur.Api (respond, defer, followUp)
+use Murmur.Model (Message, Interaction, text)
+use Murmur.Rest (Error, errorMessage)
+use Murmur.Rest.Error.*
+use Murmur.Tests.Fake.*
+
+-- --- scripts -----------------------------------------------------------------
+
+obj : List (String, Json) -> Json
+obj fields = J.jObject (V.fromList fields)
+
+strs : List String -> Vector String
+strs xs = V.fromList xs
+
+hello : Socket -> Int -> () ! Eff
+hello ws interval = say ws 10 (obj (("heartbeat_interval", J.jInt interval) :: Nil))
+
+readyData : String -> Json
+readyData url =
+  obj (("v", J.jInt 10) :: ("session_id", J.jString "sess") :: ("resume_gateway_url", J.jString url) :: ("user", obj (("id", J.jString "1") :: ("username", J.jString "murmur") :: ("bot", J.jBool True) :: Nil)) :: ("application", obj (("id", J.jString "100") :: Nil)) :: ("guilds", J.jArray V.empty) :: Nil)
+
+messageData : String -> Json
+messageData content =
+  obj (("id", J.jString "500") :: ("channel_id", J.jString "400") :: ("content", J.jString content) :: ("author", obj (("id", J.jString "2") :: ("username", J.jString "ann") :: Nil)) :: Nil)
+
+opOf : Json -> Int
+opOf j = M.withDefault (0 - 1) (M.andThen J.asInt (J.get "op" j))
+
+closeOf : Json -> String
+closeOf j =
+  case M.andThen J.asInt (J.get "close" j) of
+    Just code -> "closed ${code}"
+    Nothing -> "no close: ${J.render j}"
+
+textOf : String -> Json -> String
+textOf key j =
+  case J.get key j of
+    Just v ->
+      (case J.asString v of
+        Just s -> s
+        Nothing -> J.render v)
+    Nothing -> "?"
+
+showBool : Bool -> String
+showBool b = if b then "True" else "False"
+
+-- Identify, READY, a message, a heartbeat acknowledged, RECONNECT; then a
+-- RESUME, RESUMED and an INVALID_SESSION that cannot be resumed; then a new
+-- IDENTIFY, and a close that ends it all.
+lifecycle : Listener -> String -> Vector String ! Eff
+lifecycle l url =
+  case nextConnection l of
+    Err why -> strs ("first connection: ${why}" :: Nil)
+    Ok ws0 ->
+      let
+        a = hello ws0 200
+      in case hearOp ws0 2 of
+        (ident, ws1) ->
+          let
+            d = dataOf ident
+          in let
+            saw1 =
+              "identify ${showBool (textOf "token" d == secret)} ${textOf "intents" d} ${textOf "shard" d}"
+          in let
+            b = dispatchTo ws1 1 "READY" (readyData url)
+          in let
+            c = dispatchTo ws1 2 "MESSAGE_CREATE" (messageData "hello")
+          in case hearOp ws1 1 of
+            (beat, ws2) ->
+              let
+                saw2 = "heartbeat ${textOf "d" beat}"
+              in let
+                e = say ws2 11 (J.jNull ())
+              in let
+                f = say ws2 7 (J.jNull ())
+              in case hearOp ws2 99 of
+                (end1, ws3) ->
+                  let
+                    saw3 = closeOf end1
+                  in case nextConnection l of
+                    Err why -> strs (saw1 :: saw2 :: saw3 :: "second connection: ${why}" :: Nil)
+                    Ok w0 ->
+                      let
+                        target = requestTarget (Ws.requestOf w0)
+                      in let
+                        g = hello w0 200
+                      in case hearOp w0 6 of
+                        (res, w1) ->
+                          let
+                            saw4 =
+                              "resume ${textOf "session_id" (dataOf res)} ${textOf "seq" (dataOf res)}"
+                          in let
+                            h = dispatchTo w1 3 "RESUMED" (obj Nil)
+                          in let
+                            i = say w1 9 (J.jBool False)
+                          in case hearOp w1 99 of
+                            (end2, w2) ->
+                              let
+                                saw5 = closeOf end2
+                              in case nextConnection l of
+                                Err why ->
+                                  strs (saw1 :: saw2 :: saw3 :: target :: saw4 :: saw5 :: "third connection: ${why}" :: Nil)
+                                Ok v0 ->
+                                  let
+                                    j = hello v0 200
+                                  in case hearOp v0 2 of
+                                    (again, v1) ->
+                                      let
+                                        k = dispatchTo v1 1 "READY" (readyData url)
+                                      in let
+                                        m = closeWith v1 4004 "Authentication failed"
+                                      in strs (saw1 :: saw2 :: saw3 :: target :: saw4 :: saw5 :: "op ${opOf again}" :: Nil)
+
+describe : Event -> String
+describe e =
+  case e of
+    MessageCreate m -> "MESSAGE_CREATE ${m.content}"
+    other -> eventName other
+
+note : TVar (Vector String) -> String -> () ! Eff
+note events what = Stm.atomically (\u -> Stm.modifyTVar events (\xs -> V.pushBack xs what))
+
+testBot : String -> TVar (Vector String) -> Bot
+testBot gateway events =
+  on (\ctx e -> note events (describe e))
+    (withTiming { timing | poll = 50, jitter = 0 }
+      (withIntents (V.fromList (Guilds :: GuildMessages :: Nil))
+        (withApi "http://127.0.0.1:1" (withGateway gateway (bot secret)))))
+
+-- What the handlers saw, once they have seen `n` things or two seconds
+-- have passed.
+@terminating
+awaitEvents : TVar (Vector String) -> Int -> Int -> Vector String ! Eff
+awaitEvents events n tries =
+  let
+    got = Stm.readTVarIO events
+  in if V.len got >= n or tries <= 0
+    then got
+    else let s = sleep 50 in awaitEvents events n (tries - 1)
+
+gaveUpWith : Maybe (Result Error ()) -> Int
+gaveUpWith result =
+  case result of
+    Just (Err (Gateway code _)) -> code
+    Just (Err e) -> 0 - 2
+    Just (Ok _) -> 0
+    Nothing -> 0 - 1
+
+awaited : {a : Type} -> a -> Task (Maybe a) -> a ! Eff
+awaited fallback t = M.withDefault fallback (Thread.await t)
+
+has : String -> Vector String -> Bool
+has x xs = V.any (\y -> y == x) xs
+
+count : String -> Vector String -> Int
+count x xs = V.len (V.filter (\y -> y == x) xs)
+
+@test
+aSessionsLife : () -> () ! Eff
+aSessionsLife u =
+  case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        server = spawnEff (\v -> lifecycle l url)
+      in let
+        result = within 20000 (\v -> run (testBot url events))
+      in let
+        script = awaited V.empty server
+      in let
+        seen = awaitEvents events 4 40
+      in let
+        a =
+          assertEq script (strs ("identify True 513 [0,1]" :: "heartbeat 2" :: "closed 4000" :: "/?v=10&encoding=json" :: "resume sess 2" :: "closed 4000" :: "op 2" :: Nil)) "what the gateway saw"
+      in let
+        b = assertEq (gaveUpWith result) 4004 "run ended with the fatal close"
+      in let
+        c = assertTrue (has "MESSAGE_CREATE hello" seen) "the message was handled"
+      in let
+        d = assertTrue (has "RESUMED" seen) "and the resume"
+      in assertEq (count "READY" seen) 2 "and both READYs"
+
+-- Whatever comes, unanswered, until the connection closes.
+@terminating
+ignoreUntilClosed : Socket -> Int -> Json ! Eff
+ignoreUntilClosed ws tries =
+  case hear ws of
+    (j, after) ->
+      if M.isJust (J.get "close" j) or tries <= 0 then j else ignoreUntilClosed after (tries - 1)
+
+-- A gateway that asks for a heartbeat, then acknowledges none: the bot
+-- answers the ask at once, and when a beat goes unanswered it gives up on
+-- the connection and resumes on a new one.
+zombie : Listener -> String -> Vector String ! Eff
+zombie l url =
+  case nextConnection l of
+    Err why -> strs ("first connection: ${why}" :: Nil)
+    Ok ws0 ->
+      let
+        a = hello ws0 150
+      in case hearOp ws0 2 of
+        (ident, ws1) ->
+          let
+            b = dispatchTo ws1 1 "READY" (readyData url)
+          in let
+            c = say ws1 1 (J.jNull ())
+          in case hear ws1 of
+            (asked, ws2) ->
+              let
+                saw1 = "asked, got op ${opOf asked}"
+              in let
+                saw2 = closeOf (ignoreUntilClosed ws2 40)
+              in case nextConnection l of
+                Err why -> strs (saw1 :: saw2 :: "second connection: ${why}" :: Nil)
+                Ok w0 ->
+                  let
+                    d = hello w0 150
+                  in case hearOp w0 6 of
+                    (res, w1) ->
+                      let
+                        e = closeWith w1 4004 "Authentication failed"
+                      in strs (saw1 :: saw2 :: "op ${opOf res}" :: Nil)
+
+@test
+aZombieConnectionIsReplaced : () -> () ! Eff
+aZombieConnectionIsReplaced u =
+  case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        server = spawnEff (\v -> zombie l url)
+      in let
+        result = within 20000 (\v -> run (testBot url events))
+      in let
+        script = awaited V.empty server
+      in let
+        a =
+          assertEq script (strs ("asked, got op 1" :: "closed 4000" :: "op 6" :: Nil)) "heartbeat, zombie, resume"
+      in assertEq (gaveUpWith result) 4004 "then the fatal close"
+
+-- --- commands ----------------------------------------------------------------
+
+ping : Command
+ping = slash "ping" "Replies with pong" (\ctx i args -> let r = respond ctx i (text "pong") in ())
+
+slowly : Context -> Interaction -> Vector (String, Murmur.Command.Value) -> () ! Eff
+slowly ctx i args =
+  let
+    d = defer ctx i False
+  in let
+    what = M.withDefault "nothing" (argText "what" args)
+  in let f = followUp ctx i (text "${what} is done") in ()
+
+slow : Command
+slow =
+  withOption (required (stringOption "what" "What to make")) (slash "slow" "Takes its time" slowly)
+
+interactionData : String -> String -> String -> Vector Json -> Json
+interactionData id tok name options =
+  obj (("id", J.jString id) :: ("application_id", J.jString "100") :: ("type", J.jInt 2) :: ("token", J.jString tok) :: ("channel_id", J.jString "400") :: ("guild_id", J.jString "300")
+    :: ("member", obj (("user", obj (("id", J.jString "2") :: ("username", J.jString "ann") :: Nil)) :: Nil))
+    :: ("data", obj (("id", J.jString "cmd") :: ("name", J.jString name) :: ("type", J.jInt 1) :: ("options", J.jArray options) :: Nil))
+    :: Nil)
+
+commands : Listener -> String -> TVar (Vector Request) -> Vector Request ! Eff
+commands l url seen =
+  case nextConnection l of
+    Err why -> V.empty
+    Ok ws0 ->
+      let
+        a = hello ws0 5000
+      in case hearOp ws0 2 of
+        (ident, ws) ->
+          let
+            b = dispatchTo ws 1 "READY" (readyData url)
+          in let
+            c = dispatchTo ws 2 "INTERACTION_CREATE" (interactionData "201" "tok1" "ping" V.empty)
+          in let
+            d =
+              dispatchTo ws 3 "INTERACTION_CREATE" (interactionData "202" "tok2" "slow" (V.singleton (obj (("name", J.jString "what") :: ("type", J.jInt 3) :: ("value", J.jString "tea") :: Nil))))
+          in let got = awaitSeen seen 4 in let e = closeWith ws 4004 "done" in got
+
+answers : Int -> Request -> Http.Response
+answers n req =
+  if S.endsWith "/callback" req.path
+    then Http.text 204 ""
+    else json 200 (if req.method == "PUT"
+      then "[]"
+      else "{\"id\":\"9\",\"channel_id\":\"400\",\"content\":\"x\"}")
+
+lineOf : Request -> String
+lineOf q = "${q.method} ${q.path} ${Http.requestText q}"
+
+hasPrefix : String -> Vector String -> Bool
+hasPrefix prefix lines = V.any (\line -> S.startsWith prefix line) lines
+
+@test
+slashCommandsAreRegisteredAndAnswered : () -> () ! Eff
+slashCommandsAreRegisteredAndAnswered u =
+  let
+    api = fakeApi answers
+  in case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        seen = seenOf api
+      in let
+        server = spawnEff (\v -> commands l url seen)
+      in let
+        b =
+          registerIn "300" (withCommands (V.fromList (ping :: slow :: Nil)) (withApi (baseOf api) (testBot url events)))
+      in let
+        result = within 20000 (\v -> run b)
+      in let
+        reqs = awaited V.empty server
+      in let
+        x = shutdown api
+      in let
+        lines = V.map lineOf reqs
+      in let
+        a = assertEq (gaveUpWith result) 4004 "the run ended"
+      in let
+        c =
+          assertTrue (hasPrefix "PUT /applications/100/guilds/300/commands [{\"name\":\"ping\",\"description\":\"Replies with pong\",\"type\":1,\"options\":[]},{\"name\":\"slow\"" lines) "both commands registered in the guild, from their declarations"
+      in let
+        d =
+          assertTrue (hasPrefix "POST /interactions/201/tok1/callback {\"type\":4,\"data\":{\"content\":\"pong\"" lines) "ping answered"
+      in let
+        e =
+          assertTrue (hasPrefix "POST /interactions/202/tok2/callback {\"type\":5}" lines) "slow deferred"
+      in let
+        f =
+          assertTrue (hasPrefix "POST /webhooks/100/tok2 {\"content\":\"tea is done\"" lines) "then followed up, with its argument"
+      in let
+        seenEvents = awaitEvents events 3 40
+      in assertEq (count "INTERACTION_CREATE" seenEvents) 2 "the handler saw both interactions too"
+
+-- --- talking back, and stopping ----------------------------------------------
+
+presence : Listener -> String -> Vector String ! Eff
+presence l url =
+  case nextConnection l of
+    Err why -> strs ("connection: ${why}" :: Nil)
+    Ok ws0 ->
+      let
+        a = hello ws0 5000
+      in case hearOp ws0 2 of
+        (ident, ws1) ->
+          let
+            b = dispatchTo ws1 1 "READY" (readyData url)
+          in case hearOp ws1 3 of
+            (status, ws2) ->
+              let
+                c = dispatchTo ws2 2 "MESSAGE_CREATE" (messageData "stop")
+              in case hearOp ws2 99 of
+                (last, ws3) ->
+                  strs ("presence ${textOf "status" (dataOf status)}" :: closeOf last :: Nil)
+
+onStop : Context -> Message -> () ! Eff
+onStop ctx m = if m.content == "stop" then stop ctx else ()
+
+@test
+aHandlerTalksBackAndStopsTheBot : () -> () ! Eff
+aHandlerTalksBackAndStopsTheBot u =
+  case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        server = spawnEff (\v -> presence l url)
+      in let
+        h = { handlers | ready = \ctx r -> setPresence ctx "idle" "chess", message = onStop }
+      in let
+        b = withHandlers h (testBot url events)
+      in let
+        result = within 20000 (\v -> run b)
+      in let
+        script = awaited V.empty server
+      in let
+        a =
+          assertEq script (strs ("presence idle" :: "closed 1000" :: Nil)) "a presence, then a clean close"
+      in assertEq (gaveUpWith result) 0 "and run answered Ok"
+
+-- --- patience ----------------------------------------------------------------
+
+nowMs : () -> Int ! Eff
+nowMs u = monotonic () / 1000000
+
+-- Until `until`, each connection is turned away -- with 4009 after its
+-- IDENTIFY, or with 4000 before anything -- and then one with 4004: how many
+-- connections there were.
+@terminating
+churn : Listener -> Int -> Bool -> Int -> Int ! Eff
+churn l until afterIdentify n =
+  case nextConnection l of
+    Err _ -> n
+    Ok ws ->
+      if nowMs () > until
+        then let c = closeWith ws 4004 "done" in n + 1
+        else if afterIdentify
+          then let
+            a = hello ws 1000
+          in case hearOp ws 2 of
+            (ident, after) ->
+              let
+                c = closeWith after 4009 "Session timed out"
+              in churn l until afterIdentify (n + 1)
+          else let c = closeWith ws 4000 "Unknown error" in churn l until afterIdentify (n + 1)
+
+churned : Bool -> (Int, Int) ! Eff
+churned afterIdentify =
+  case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        until = nowMs () + 6000
+      in let
+        server = spawnEff (\v -> churn l until afterIdentify 0)
+      in let
+        result = within 40000 (\v -> run (testBot url events))
+      in (awaited 0 server, gaveUpWith result)
+
+-- A gateway that ends every session before READY is not hammered: there
+-- are five seconds at least between IDENTIFYs, and longer and longer waits
+-- between sessions that fail. Six seconds of it see two or three
+-- connections, not thousands.
+@test
+aFailingGatewayIsNotHammeredAfterIdentify : () -> () ! Eff
+aFailingGatewayIsNotHammeredAfterIdentify u =
+  case churned True of
+    (n, code) ->
+      let
+        a = assertTrue (n >= 2 and n <= 3) "connections in six seconds: ${n}"
+      in assertEq code 4004 "then the fatal close"
+
+@test
+aFailingGatewayIsNotHammeredBeforeHello : () -> () ! Eff
+aFailingGatewayIsNotHammeredBeforeHello u =
+  case churned False of
+    (n, code) ->
+      let
+        a = assertTrue (n >= 2 and n <= 4) "connections in six seconds: ${n}"
+      in assertEq code 4004 "then the fatal close"
+
+-- A HELLO with no heartbeat interval is not one: no IDENTIFY, and a new
+-- connection.
+noInterval : Listener -> Vector String ! Eff
+noInterval l =
+  case nextConnection l of
+    Err why -> strs ("first connection: ${why}" :: Nil)
+    Ok ws ->
+      let
+        a = say ws 10 (obj Nil)
+      in case hear ws of
+        (next, after) ->
+          let
+            saw = if M.isJust (J.get "close" next) then closeOf next else "op ${opOf next}"
+          in case nextConnection l of
+            Err why -> strs (saw :: "second connection: ${why}" :: Nil)
+            Ok ws2 -> let c = closeWith ws2 4004 "done" in strs (saw :: "again" :: Nil)
+
+@test
+aHelloWithoutAnIntervalIsRefused : () -> () ! Eff
+aHelloWithoutAnIntervalIsRefused u =
+  case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        server = spawnEff (\v -> noInterval l)
+      in let
+        result = within 20000 (\v -> run (testBot url events))
+      in let
+        script = awaited V.empty server
+      in let
+        a = assertEq script (strs ("closed 4000" :: "again" :: Nil)) "closed, not identified on"
+      in assertEq (gaveUpWith result) 4004 "then the fatal close"
+
+-- --- an interaction a command ran is not the record's ------------------------
+
+twoInteractions : Listener -> String -> TVar (Vector Request) -> () ! Eff
+twoInteractions l url seen =
+  case nextConnection l of
+    Err why -> ()
+    Ok ws ->
+      let
+        a = hello ws 5000
+      in case hearOp ws 2 of
+        (ident, after) ->
+          let
+            b = dispatchTo after 1 "READY" (readyData url)
+          in let
+            c =
+              dispatchTo after 2 "INTERACTION_CREATE" (interactionData "201" "tok1" "ping" V.empty)
+          in let
+            d =
+              dispatchTo after 3 "INTERACTION_CREATE" (interactionData "203" "tok3" "unknown" V.empty)
+          in let got = awaitSeen seen 1 in let w = sleep 300 in closeWith after 4004 "done"
+
+@test
+aRecordsInteractionHandlerSeesOnlyWhatNoCommandRan : () -> () ! Eff
+aRecordsInteractionHandlerSeesOnlyWhatNoCommandRan u =
+  let
+    api = fakeApi (\n req -> Http.text 204 "")
+  in case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        seen = seenOf api
+      in let
+        server = spawnEff (\v -> twoInteractions l url seen)
+      in let
+        h = { handlers | interaction = \ctx i -> note events "interaction ${Interaction.id i}" }
+      in let
+        b =
+          withHandlers h (withCommands (V.singleton ping) (withApi (baseOf api) (testBot url events)))
+      in let
+        result = within 20000 (\v -> run b)
+      in let
+        finished = Thread.await server
+      in let
+        x = shutdown api
+      in let
+        got = awaitEvents events 1 20
+      in assertEq got (strs ("interaction 203" :: Nil)) "only the one no command ran"
+
+-- Sessions that do reach READY or RESUMED, but end at once, are backed off
+-- from too: a session counts as one that went well only after a minute.
+@terminating
+shortLived : Listener -> String -> Int -> Bool -> Int -> Int ! Eff
+shortLived l url until fresh n =
+  case nextConnection l of
+    Err _ -> n
+    Ok ws ->
+      if nowMs () > until
+        then let c = closeWith ws 4004 "done" in n + 1
+        else let
+          a = hello ws 5000
+        in case hear ws of
+          (first, after) ->
+            let
+              op = opOf first
+            in let
+              b =
+                if op == 2
+                  then dispatchTo after 1 "READY" (readyData url)
+                  else dispatchTo after 2 "RESUMED" (obj Nil)
+            in let
+              c = closeWith after (if fresh then 4009 else 4000) "again"
+            in shortLived l url until fresh (n + 1)
+
+shortSessions : Bool -> (Int, Int) ! Eff
+shortSessions fresh =
+  case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        until = nowMs () + 6000
+      in let
+        server = spawnEff (\v -> shortLived l url until fresh 0)
+      in let
+        result = within 40000 (\v -> run (testBot url events))
+      in (awaited 0 server, gaveUpWith result)
+
+@test
+resumedThenClosedIsBackedOff : () -> () ! Eff
+resumedThenClosedIsBackedOff u =
+  case shortSessions False of
+    (n, code) ->
+      let
+        a = assertTrue (n >= 2 and n <= 4) "connections in six seconds: ${n}"
+      in assertEq code 4004 "then the fatal close"
+
+@test
+readyThenClosedIsBackedOff : () -> () ! Eff
+readyThenClosedIsBackedOff u =
+  case shortSessions True of
+    (n, code) ->
+      let
+        a = assertTrue (n >= 2 and n <= 3) "connections in six seconds: ${n}"
+      in assertEq code 4004 "then the fatal close"
+
+-- A gateway that never says HELLO: the connection is given up after
+-- `helloTimeout`, and another made.
+noHello : Listener -> Vector String ! Eff
+noHello l =
+  case nextConnection l of
+    Err why -> strs ("first connection: ${why}" :: Nil)
+    Ok ws ->
+      case hear ws of
+        (next, after) ->
+          let
+            saw = closeOf next
+          in case nextConnection l of
+            Err why -> strs (saw :: "second connection: ${why}" :: Nil)
+            Ok ws2 -> let c = closeWith ws2 4004 "done" in strs (saw :: "again" :: Nil)
+
+@test
+aGatewayThatNeverSaysHello : () -> () ! Eff
+aGatewayThatNeverSaysHello u =
+  case gatewayListener () of
+    (l, url) ->
+      let
+        events = Stm.newTVarIO V.empty
+      in let
+        server = spawnEff (\v -> noHello l)
+      in let
+        b = withTiming { timing | poll = 50, jitter = 0, helloTimeout = 1000 } (testBot url events)
+      in let
+        result = within 20000 (\v -> run b)
+      in let
+        script = awaited V.empty server
+      in let
+        a = assertEq script (strs ("closed 4000" :: "again" :: Nil)) "given up on, and another made"
+      in assertEq (gaveUpWith result) 4004 "then the fatal close"
+
+-- Only Discord's own gateways, read the way WebSocket reads a URL.
+@test
+whichGatewaysAreTrusted : () -> () ! Eff
+whichGatewaysAreTrusted u =
+  let
+    a = assertTrue (trusted "wss://gateway.discord.gg") "Discord's"
+  in let
+    b = assertTrue (trusted "wss://gateway-us-east1-b.discord.gg/?v=10") "a resume URL"
+  in let
+    c = assertTrue (trusted "wss://GATEWAY.DISCORD.GG") "in capitals"
+  in let
+    d = assertFalse (trusted "wss://discord.gg:evil.com:443") "a host with a colon in it"
+  in let
+    e = assertFalse (trusted "wss://evil.com@gateway.discord.gg") "a user part"
+  in let
+    f = assertFalse (trusted "ws://gateway.discord.gg") "not TLS"
+  in let
+    g = assertFalse (trusted "wss://gateway.discord.gg:8443") "another port"
+  in assertFalse (trusted "wss://gateway.discord.gg.evil.com") "a longer name"

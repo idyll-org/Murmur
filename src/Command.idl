@@ -1,0 +1,275 @@
+-- Slash commands, declared once as values: the same declaration is what is
+-- registered with Discord and what an interaction is dispatched by.
+--
+--   echo : Command
+--   echo =
+--     withOption (required (stringOption "text" "What to say"))
+--       (slash "echo" "Says it back" (\ctx i args ->
+--         let said = M.withDefault "" (argText "text" args) in
+--         let r = respond ctx i (text said) in ()))
+--
+-- An option has a kind, and the value an interaction carries for it is read
+-- as that kind: a `Text` option's as `Str`, an `Integer`'s as `Int`, a
+-- `User`'s as `UserId`. `argText "text" args`, `argInt "n" args` and the
+-- others take one out, `Nothing` where it was not given or is of another
+-- kind. The command runs on the event's own thread, and has the three
+-- seconds Discord gives an interaction to `respond` or `defer`.
+
+use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Tuple (fst, snd)
+use Murmur.Decode (str, list, field, object, string, integer, boolean)
+use Murmur.Model (Id, Interaction, debugRecord)
+use Murmur.Context (Context)
+
+-- What kind of value an option takes.
+@derive(Debug, PartialEq)
+@pub
+data OptionKind = Text | Integer | Boolean | User | Channel | Role | Mentionable | Number | Attachment
+
+-- Discord's number for a kind.
+@pub
+kindCode : OptionKind -> Int
+kindCode k =
+  case k of
+    OptionKind.Text -> 3
+    OptionKind.Integer -> 4
+    OptionKind.Boolean -> 5
+    OptionKind.User -> 6
+    OptionKind.Channel -> 7
+    OptionKind.Role -> 8
+    OptionKind.Mentionable -> 9
+    OptionKind.Number -> 10
+    OptionKind.Attachment -> 11
+
+-- An option of a command. `choices` are the values a user picks from, by
+-- the name shown, where there is a list.
+@pub
+record Opt = { name : String, description : String, kind : OptionKind, required : Bool, choices : Vector (String, Json) }
+
+debugOpt : Opt -> String
+debugOpt o =
+  debugRecord "Opt" (("name", debug (Opt.name o)) :: ("description", debug (Opt.description o)) :: ("kind", "${kindCode (Opt.kind o)}") :: ("required", debug (Opt.required o)) :: ("choices", debug (Opt.choices o)) :: Nil)
+
+instance Debug Opt where
+  debug o = debugOpt o
+
+eqOpt : Opt -> Opt -> Bool
+eqOpt a b =
+  Opt.name a == Opt.name b and Opt.description a == Opt.description b and kindCode (Opt.kind a) == kindCode (Opt.kind b) and Opt.required a == Opt.required b and Opt.choices a == Opt.choices b
+
+instance PartialEq Opt where
+  a == b = eqOpt a b
+
+opt : OptionKind -> String -> String -> Opt
+opt k name description =
+  Opt { name = name, description = description, kind = k, required = False, choices = V.empty }
+
+@pub
+stringOption : String -> String -> Opt
+stringOption name description = opt OptionKind.Text name description
+
+@pub
+integerOption : String -> String -> Opt
+integerOption name description = opt OptionKind.Integer name description
+
+@pub
+booleanOption : String -> String -> Opt
+booleanOption name description = opt OptionKind.Boolean name description
+
+@pub
+userOption : String -> String -> Opt
+userOption name description = opt OptionKind.User name description
+
+@pub
+channelOption : String -> String -> Opt
+channelOption name description = opt OptionKind.Channel name description
+
+@pub
+roleOption : String -> String -> Opt
+roleOption name description = opt OptionKind.Role name description
+
+@pub
+mentionableOption : String -> String -> Opt
+mentionableOption name description = opt OptionKind.Mentionable name description
+
+@pub
+numberOption : String -> String -> Opt
+numberOption name description = opt OptionKind.Number name description
+
+@pub
+attachmentOption : String -> String -> Opt
+attachmentOption name description = opt OptionKind.Attachment name description
+
+-- The option has to be given.
+@pub
+required : Opt -> Opt
+required o = { o | required = True }
+
+-- One more value to pick from, shown as `label`.
+@pub
+choice : String -> Json -> Opt -> Opt
+choice label value o = { o | choices = V.pushBack (Opt.choices o) (label, value) }
+
+-- --- values ------------------------------------------------------------------
+
+-- The value an option was given, as its kind reads it.
+@derive(Debug, PartialEq)
+@pub
+data Value
+  = Str String
+    | Int Int
+    | Num Float
+    | Flag Bool
+    | UserId Id
+    | ChannelId Id
+    | RoleId Id
+    | MentionableId Id
+    | AttachmentId Id
+
+-- The options an interaction was given, by name.
+@pub
+Args : Type
+Args = Vector (String, Value)
+
+lookupArg : String -> Args -> Maybe Value
+lookupArg name args = M.map snd (V.find (\a -> fst a == name) args)
+
+@pub
+argText : String -> Args -> Maybe String
+argText name args =
+  case lookupArg name args of
+    Just (Value.Str s) -> Just s
+    _ -> Nothing
+
+@pub
+argInt : String -> Args -> Maybe Int
+argInt name args =
+  case lookupArg name args of
+    Just (Value.Int n) -> Just n
+    _ -> Nothing
+
+-- A `Number` option's value; an `Integer`'s too, as a float.
+@pub
+argNumber : String -> Args -> Maybe Float
+argNumber name args =
+  case lookupArg name args of
+    Just (Value.Num x) -> Just x
+    Just (Value.Int n) -> Just (intToFloat n)
+    _ -> Nothing
+
+@pub
+argFlag : String -> Args -> Maybe Bool
+argFlag name args =
+  case lookupArg name args of
+    Just (Value.Flag b) -> Just b
+    _ -> Nothing
+
+-- The id a `User`, `Channel`, `Role`, `Mentionable` or `Attachment` option
+-- was given.
+@pub
+argId : String -> Args -> Maybe Id
+argId name args =
+  case lookupArg name args of
+    Just (Value.UserId x) -> Just x
+    Just (Value.ChannelId x) -> Just x
+    Just (Value.RoleId x) -> Just x
+    Just (Value.MentionableId x) -> Just x
+    Just (Value.AttachmentId x) -> Just x
+    _ -> Nothing
+
+-- What an interaction's option `raw` is, read as `o` declares it; `Nothing`
+-- where it is not of that kind.
+valueOf : Opt -> Json -> Maybe Value
+valueOf o raw =
+  case field "value" raw of
+    Nothing -> Nothing
+    Just v ->
+      case Opt.kind o of
+        OptionKind.Text -> M.map Value.Str (J.asString v)
+        OptionKind.Integer -> M.map Value.Int (J.asInt v)
+        OptionKind.Number -> M.map Value.Num (J.asFloat v)
+        OptionKind.Boolean -> M.map Value.Flag (J.asBool v)
+        OptionKind.User -> M.map Value.UserId (J.asString v)
+        OptionKind.Channel -> M.map Value.ChannelId (J.asString v)
+        OptionKind.Role -> M.map Value.RoleId (J.asString v)
+        OptionKind.Mentionable -> M.map Value.MentionableId (J.asString v)
+        OptionKind.Attachment -> M.map Value.AttachmentId (J.asString v)
+
+-- The argument `o` declares, of those `i` was given.
+argOf : Interaction -> Opt -> Vector (String, Value)
+argOf i o =
+  case V.find (\raw -> str "name" raw == Opt.name o) (Interaction.options i) of
+    Just raw ->
+      (case valueOf o raw of
+        Just v -> V.singleton (Opt.name o, v)
+        Nothing -> V.empty)
+    Nothing -> V.empty
+
+-- The arguments of an interaction, by the options `c` declares: those it
+-- was given, of the declared kind. An option it was given that `c` does not
+-- declare is left out.
+@pub
+argsOf : Command -> Interaction -> Args
+argsOf c i = V.concatMap (argOf i) (Command.options c)
+
+-- --- commands ----------------------------------------------------------------
+
+-- A slash command: what Discord shows, and what it does.
+@pub
+record Command = { name : String, description : String, options : Vector Opt, run : Context
+-> Interaction
+-> Args
+-> () ! Eff }
+
+-- A command of `name` -- lower case, up to 32 letters, digits, `-` and `_`
+-- -- described as `description`, that does `run` when used.
+@pub
+slash : String -> String -> (Context -> Interaction -> Args -> () ! Eff) -> Command
+slash name description run =
+  Command { name = name, description = description, options = V.empty, run = run }
+
+-- One more option, after those it has. Required options have to come
+-- before the others.
+@pub
+withOption : Opt -> Command -> Command
+withOption o c =
+  Command { name = Command.name c, description = Command.description c, options = V.pushBack (Command.options c) o, run = Command.run c }
+
+-- A command as Discord registers it.
+@pub
+commandJson : Command -> Json
+commandJson c =
+  object (("name", string (Command.name c)) :: ("description", string (Command.description c)) :: ("type", integer 1) :: ("options", Just (J.jArray (V.map optJson (Command.options c)))) :: Nil)
+
+choiceJson : (String, Json) -> Json
+choiceJson ch = J.jObject (V.fromList (("name", J.jString (fst ch)) :: ("value", snd ch) :: Nil))
+
+optJson : Opt -> Json
+optJson o =
+  object (
+    ("type", integer (kindCode (Opt.kind o)))
+      :: ("name", string (Opt.name o))
+      :: ("description", string (Opt.description o))
+      :: ("required", boolean (Opt.required o))
+      :: ("choices", if V.isEmpty (Opt.choices o)
+        then Nothing
+        else Just (J.jArray (V.map choiceJson (Opt.choices o))))
+      :: Nil)
+
+-- The command of `commands` an interaction is for, if there is one.
+@pub
+commandFor : Vector Command -> Interaction -> Maybe Command
+commandFor commands i = V.find (\c -> Command.name c == Interaction.name i) commands
+
+-- Run the command of `commands` that `i` is for, with its arguments:
+-- whether there was one.
+@pub
+dispatch : Vector Command -> Context -> Interaction -> Bool ! Eff
+dispatch commands ctx i =
+  case commandFor commands i of
+    Just c -> let r = Command.run c ctx i (argsOf c i) in True
+    Nothing -> False

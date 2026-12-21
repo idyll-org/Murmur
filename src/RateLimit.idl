@@ -1,0 +1,322 @@
+-- Discord's rate limits, kept as a value: what a request has to wait for,
+-- and what each response says about the next.
+--
+-- Discord limits requests in **buckets**. Which bucket a route is in comes
+-- back in `X-RateLimit-Bucket`, and how much of it is left in
+-- `X-RateLimit-Remaining` and `X-RateLimit-Reset-After`. A bucket is also
+-- split by its route's major parameter -- the channel, the guild, the
+-- webhook and its token, or the interaction -- so two channels' messages are
+-- limited apart. Over all of them is the **global** limit, fifty requests a
+-- second, and a 429 that says `global` stops every route until it passes:
+-- every route but an interaction's callback and a webhook's with its token,
+-- which Discord leaves out of the global limit, so that an interaction can
+-- always be answered within its three seconds.
+--
+-- Every wait is at most a minute, whatever a response says: a
+-- `retry_after` of a billion seconds is a minute here.
+--
+-- Nothing here reads a clock or waits. `acquire` and `observe` take the
+-- time as an argument and answer the next state, so a caller keeps it where
+-- several threads can share it -- `Murmur.Rest` keeps it in a `TVar` -- and
+-- the tests can say exactly what happens when. No token is kept in it: a
+-- webhook's token is in a bucket's key only as its hash.
+
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.Collections.HashMap as H
+use Std.Collections.HashMap (HashMap)
+use Std.Maybe as M
+use Std.Tuple (fst, snd)
+use Std.Bool (not)
+use Std.Num.Int (max, min)
+use Std.Hash (hash)
+use Murmur.Model (debugRecord)
+
+-- The longest wait, in milliseconds, anything here asks for.
+@pub
+maxWait : Int
+maxWait = 60000
+
+-- `ms` within 0 and `maxWait`.
+@pub
+clampWait : Int -> Int
+clampWait ms = if ms < 0 then 0 else if ms > maxWait then maxWait else ms
+
+-- What is known of one bucket: how many requests are left in it, when (in
+-- milliseconds, by the caller's clock) it fills again, how many it holds,
+-- and how long it took to fill last time.
+@pub
+record Bucket = { remaining : Int, resetAt : Int, limit : Int, span : Int }
+
+debugBucket : Bucket -> String
+debugBucket b =
+  debugRecord "Bucket" (("remaining", debug (Bucket.remaining b)) :: ("resetAt", debug (Bucket.resetAt b)) :: ("limit", debug (Bucket.limit b)) :: ("span", debug (Bucket.span b)) :: Nil)
+
+instance Debug Bucket where
+  debug b = debugBucket b
+
+eqBucket : Bucket -> Bucket -> Bool
+eqBucket a b =
+  Bucket.remaining a == Bucket.remaining b and Bucket.resetAt a == Bucket.resetAt b and Bucket.limit a == Bucket.limit b and Bucket.span a == Bucket.span b
+
+instance PartialEq Bucket where
+  a == b = eqBucket a b
+
+-- `routes`: a route's bucket, as Discord named it. `buckets`: each bucket,
+-- by its name and major parameter. `globalUntil`: no request before this,
+-- after a global 429. `windowStart`, `windowCount`: the second the global
+-- limit is being counted in, and the count.
+@pub
+record Limits = { routes : HashMap String String, buckets : HashMap String Bucket, globalUntil : Int, windowStart : Int, windowCount : Int, perSecond : Int }
+
+debugLimits : Limits -> String
+debugLimits l =
+  debugRecord "Limits" (("routes", debug (H.toVec (Limits.routes l))) :: ("buckets", V.showWith debugKeyed (H.toVec (Limits.buckets l))) :: ("globalUntil", debug (Limits.globalUntil l)) :: ("windowStart", debug (Limits.windowStart l)) :: ("windowCount", debug (Limits.windowCount l)) :: ("perSecond", debug (Limits.perSecond l)) :: Nil)
+
+instance Debug Limits where
+  debug l = debugLimits l
+
+eqLimits : Limits -> Limits -> Bool
+eqLimits a b =
+  sameMap (\x y ->
+    x == y) (Limits.routes a) (Limits.routes b) and sameMap eqBucket (Limits.buckets a) (Limits.buckets b) and Limits.globalUntil a == Limits.globalUntil b and Limits.windowStart a == Limits.windowStart b and Limits.windowCount a == Limits.windowCount b and Limits.perSecond a == Limits.perSecond b
+
+instance PartialEq Limits where
+  a == b = eqLimits a b
+
+sameMap : {v : Type} -> (v -> v -> Bool) -> HashMap String v -> HashMap String v -> Bool
+sameMap eq a b =
+  H.size a == H.size b and V.all (\kv -> sameIn eq (H.lookup (fst kv) b) (snd kv)) (H.toVec a)
+
+sameIn : {v : Type} -> (v -> v -> Bool) -> Maybe v -> v -> Bool
+sameIn eq found x =
+  case found of
+    Just y -> eq y x
+    Nothing -> False
+
+debugKeyed : (String, Bucket) -> String
+debugKeyed kv = "(${debug (fst kv)}, ${debugBucket (snd kv)})"
+
+-- Nothing known yet, and Discord's global limit of fifty a second.
+@pub
+fresh : Limits
+fresh =
+  Limits { routes = H.empty, buckets = H.empty, globalUntil = 0, windowStart = 0, windowCount = 0, perSecond = 50 }
+
+-- --- routes ------------------------------------------------------------------
+
+-- The route a request is on: its method and its path with every id and
+-- token replaced. `DELETE /channels/1/messages/2` is
+-- "DELETE /channels/:id/messages/:id"; the channel is the major parameter,
+-- `majorOf`'s.
+@pub
+routeOf : String -> String -> String
+routeOf method path =
+  let
+    segs = V.fromList (S.split "/" (pathOnly path))
+  in let
+    kept = V.map (\i -> segment segs i) (V.range 0 (V.len segs))
+  in "${method} ${S.join "/" (V.toList kept)}"
+
+pathOnly : String -> String
+pathOnly path =
+  case S.indexOf "?" path of
+    Just i -> S.take path i
+    Nothing -> path
+
+segment : Vector String -> Int -> String
+segment segs i =
+  let
+    s = V.getOr "" segs i
+  in let
+    twoBefore = if i >= 2 then V.getOr "" segs (i - 2) else ""
+  in if twoBefore == "webhooks" or twoBefore == "interactions"
+    then ":token"
+    else if isId s then ":id" else s
+
+isDigit : Char -> Bool
+isDigit c = c >= '0' and c <= '9'
+
+isId : String -> Bool
+isId s = S.byteLength s > 0 and L.all isDigit (S.chars s)
+
+-- The major parameter of a path: the channel, guild, interaction, or
+-- webhook and the hash of its token, or "".
+@pub
+majorOf : String -> String
+majorOf path = majorFrom (V.fromList (S.split "/" (pathOnly path))) 0
+
+@terminating
+majorFrom : Vector String -> Int -> String
+majorFrom segs i =
+  if i + 1 >= V.len segs
+    then ""
+    else let
+      s = V.getOr "" segs i
+    in let
+      id = V.getOr "" segs (i + 1)
+    in if s == "webhooks"
+      then (case V.get segs (i + 2) of
+        Just t -> "webhooks/${id}/${showInt (hash t)}"
+        Nothing -> "webhooks/${id}")
+      else if s == "channels" or s == "guilds" or s == "interactions"
+        then "${s}/${id}"
+        else majorFrom segs (i + 1)
+
+-- Whether a route is left out of the global limit: an interaction's
+-- callback, and a webhook's used with its token.
+@pub
+exempt : String -> Bool
+exempt route =
+  S.contains "/interactions/:id/:token" route or S.contains "/webhooks/:id/:token" route
+
+-- The key a route's bucket is kept under: Discord's name for the bucket and
+-- the major parameter, or the route itself until Discord has named it.
+bucketKey : Limits -> String -> String -> String
+bucketKey l route major =
+  case H.lookup route l.routes of
+    Just name -> "${name}:${major}"
+    Nothing -> "${route}:${major}"
+
+-- --- before a request --------------------------------------------------------
+
+-- Whether a request on `route` may go at `now`: `(0, after)` if it may, the
+-- request counted; `(ms, l)` if it has to wait that long first and ask
+-- again.
+@pub
+acquire : Limits -> String -> String -> Int -> (Int, Limits)
+acquire l0 route major now =
+  let
+    free = exempt route
+  in let
+    l = if now >= l0.windowStart + 1000 then { l0 | windowStart = now, windowCount = 0 } else l0
+  in let
+    key = bucketKey l route major
+  in if not free and now < l.globalUntil
+    then (clampWait (l.globalUntil - now), l)
+    else if not free and l.windowCount >= l.perSecond
+      then (clampWait (l.windowStart + 1000 - now), l)
+      else let
+        counted = if free then l else { l | windowCount = l.windowCount + 1 }
+      in case H.lookup key l.buckets of
+        Just b ->
+          if now >= b.resetAt
+            then refill counted key b now
+            else if b.remaining <= 0
+              then (clampWait (b.resetAt - now), l)
+              else (0, { counted | buckets = H.insert key { b | remaining = b.remaining - 1 } l.buckets })
+        Nothing -> (0, counted)
+
+-- A bucket past its reset: as full as it holds, less this request, until
+-- the next response says more exactly.
+refill : Limits -> String -> Bucket -> Int -> (Int, Limits)
+refill l key b now =
+  if b.limit > 0
+    then (0, { l | buckets = H.insert key { b | remaining = b.limit - 1, resetAt = now + max 1 b.span } l.buckets })
+    else (0, l)
+
+-- --- after a response --------------------------------------------------------
+
+-- The first header of that name, whatever its case.
+header : String -> Vector (String, String) -> Maybe String
+header name headers =
+  let want = S.toLower name in M.map snd (V.find (\h -> S.toLower (fst h) == want) headers)
+
+allDigits : String -> Bool
+allDigits x = L.all isDigit (S.chars x)
+
+-- Seconds, as Discord writes them ("1.25"), in milliseconds, rounded up,
+-- and never more than `maxWait`.
+@pub
+secondsText : String -> Maybe Int
+secondsText t =
+  let
+    s = S.trim t
+  in let
+    cut = M.withDefault (S.byteLength s) (S.indexOf "." s)
+  in let
+    whole = S.take s cut
+  in let
+    rest = S.drop s (cut + 1)
+  in if s == "" or not (allDigits whole) or not (allDigits rest) or (whole == "" and rest == "")
+    then Nothing
+    else if S.byteLength whole > 6
+      then Just maxWait
+      else let
+        w = M.withDefault 0 (S.toInt whole)
+      in let
+        frac = M.withDefault 0 (S.toInt (S.take (rest ++ "000") 3))
+      in let
+        up = if L.any (\c -> c != '0') (S.chars (S.drop rest 3)) then 1 else 0
+      in Just (clampWait (w * 1000 + frac + up))
+
+intHeader : String -> Vector (String, String) -> Maybe Int
+intHeader name headers = M.andThen (\v -> S.toInt (S.trim v)) (header name headers)
+
+-- What a response with `status` and `headers`, to a request on `route`,
+-- says: the route's bucket and what is left of it. For a 429, `retryAfter`
+-- and `global` are what its body said; where it is global, every route but
+-- the exempt ones waits.
+@pub
+observe
+   : Limits
+  -> String
+  -> String
+  -> Int
+  -> Vector (String, String)
+  -> Int
+  -> Bool
+  -> Int
+  -> Limits
+observe l route major status headers retryAfter global now =
+  let
+    named =
+      case header "X-RateLimit-Bucket" headers of
+        Just name -> { l | routes = H.insert route name l.routes }
+        Nothing -> l
+  in let
+    kept = prune named now
+  in let
+    key = bucketKey kept route major
+  in let
+    limit = M.withDefault 0 (intHeader "X-RateLimit-Limit" headers)
+  in let
+    updated = told kept key limit headers now
+  in if status != 429
+    then updated
+    else let
+      wait =
+        clampWait (if retryAfter > 0
+          then retryAfter
+          else M.withDefault 1000 (M.andThen secondsText (header "Retry-After" headers)))
+    in let
+      scope = M.withDefault "" (M.map S.toLower (header "X-RateLimit-Scope" headers))
+    in let
+      isGlobal =
+        global or scope == "global" or M.map S.toLower (header "X-RateLimit-Global" headers) == Just "true"
+    in if isGlobal and not (exempt route)
+      then { updated | globalUntil = max updated.globalUntil (now + wait) }
+      else let
+        b = Bucket { remaining = 0, resetAt = now + wait, limit = limit, span = wait }
+      in { updated | buckets = H.insert key b updated.buckets }
+
+-- What `X-RateLimit-Remaining` and `X-RateLimit-Reset-After` say of a
+-- bucket.
+told : Limits -> String -> Int -> Vector (String, String) -> Int -> Limits
+told l key limit headers now =
+  case (intHeader "X-RateLimit-Remaining" headers, M.andThen secondsText (header "X-RateLimit-Reset-After" headers)) of
+    (Just left, Just after) ->
+      let
+        b = Bucket { remaining = max 0 left, resetAt = now + after, limit = limit, span = after }
+      in { l | buckets = H.insert key b l.buckets }
+    _ -> l
+
+-- Buckets that have reset, forgotten once there are many: one per channel
+-- and per interaction would otherwise be kept for ever.
+prune : Limits -> Int -> Limits
+prune l now =
+  if H.size l.buckets < 256
+    then l
+    else { l | buckets = H.filter (\k b -> b.resetAt > now) l.buckets }

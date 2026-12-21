@@ -1,0 +1,143 @@
+-- What the gateway tells a bot, as one type.
+--
+-- The events a bot most often wants are constructors of their own, read
+-- into models; every other dispatch is `Other`, by its name, with its JSON,
+-- so nothing Discord sends is out of reach -- including what it adds after
+-- this was written.
+
+use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Murmur.Decode (str, optStr, obj, list, bool)
+use Murmur.Model (Id, User, Message, Guild, Interaction, userOf, messageOf, guildOf, interactionOf, debugRecord, debugUser, eqUser, debugMessage, eqMessage, debugGuild, eqGuild, debugInteraction, eqInteraction)
+
+-- The gateway's READY: who the bot is, the session, and the guilds it is in
+-- (unavailable at first; each arrives as a `GuildCreate`). `shard` is
+-- `[shard, count]`, where the bot asked for shards.
+@pub
+record ReadyInfo = { user : User, applicationId : Id, sessionId : String, guilds : Vector Id, shard : Vector Int, raw : Json }
+
+debugReadyInfo : ReadyInfo -> String
+debugReadyInfo r =
+  debugRecord "ReadyInfo" (("user", debugUser (ReadyInfo.user r)) :: ("applicationId", debug (ReadyInfo.applicationId r)) :: ("sessionId", debug (ReadyInfo.sessionId r)) :: ("guilds", debug (ReadyInfo.guilds r)) :: ("shard", debug (ReadyInfo.shard r)) :: ("raw", debug (ReadyInfo.raw r)) :: Nil)
+
+instance Debug ReadyInfo where
+  debug r = debugReadyInfo r
+
+eqReadyInfo : ReadyInfo -> ReadyInfo -> Bool
+eqReadyInfo a b =
+  eqUser (ReadyInfo.user a) (ReadyInfo.user b) and ReadyInfo.applicationId a == ReadyInfo.applicationId b and ReadyInfo.sessionId a == ReadyInfo.sessionId b and ReadyInfo.guilds a == ReadyInfo.guilds b and ReadyInfo.shard a == ReadyInfo.shard b and ReadyInfo.raw a == ReadyInfo.raw b
+
+instance PartialEq ReadyInfo where
+  a == b = eqReadyInfo a b
+
+-- `MessageUpdate` is an edit: Discord sends only what changed, so fields it
+-- left out are empty here, and `raw` says which it sent. `MessageDelete` is
+-- a message's id, its channel, and its guild; `GuildDelete` a guild left,
+-- or gone unavailable; `Resumed` a connection resumed, the events missed
+-- while it was away sent again. `Other` is any other dispatch: its name,
+-- such as "TYPING_START", and its data.
+@pub
+data Event
+  = Ready ReadyInfo
+    | Resumed
+    | MessageCreate Message
+    | MessageUpdate Message
+    | MessageDelete Id Id (Maybe Id)
+    | GuildCreate Guild
+    | GuildUpdate Guild
+    | GuildDelete Id
+    | InteractionCreate Interaction
+    | Other String Json
+
+use Event.*
+
+-- An event as it is written.
+debugEvent : Event -> String
+debugEvent e =
+  case e of
+    Ready r -> "Ready (${debugReadyInfo r})"
+    Resumed -> "Resumed"
+    MessageCreate m -> "MessageCreate (${debugMessage m})"
+    MessageUpdate m -> "MessageUpdate (${debugMessage m})"
+    MessageDelete id channel guild -> "MessageDelete ${debug id} ${debug channel} (${debug guild})"
+    GuildCreate g -> "GuildCreate (${debugGuild g})"
+    GuildUpdate g -> "GuildUpdate (${debugGuild g})"
+    GuildDelete id -> "GuildDelete ${debug id}"
+    InteractionCreate i -> "InteractionCreate (${debugInteraction i})"
+    Other t d -> "Other ${debug t} (${debug d})"
+
+eqEvent : Event -> Event -> Bool
+eqEvent x y =
+  case (x, y) of
+    (Ready a, Ready b) -> eqReadyInfo a b
+    (Resumed, Resumed) -> True
+    (MessageCreate a, MessageCreate b) -> eqMessage a b
+    (MessageUpdate a, MessageUpdate b) -> eqMessage a b
+    (MessageDelete a c g, MessageDelete b d h) -> a == b and c == d and g == h
+    (GuildCreate a, GuildCreate b) -> eqGuild a b
+    (GuildUpdate a, GuildUpdate b) -> eqGuild a b
+    (GuildDelete a, GuildDelete b) -> a == b
+    (InteractionCreate a, InteractionCreate b) -> eqInteraction a b
+    (Other a c, Other b d) -> a == b and c == d
+    _ -> False
+
+instance Debug Event where
+  debug e = debugEvent e
+
+instance PartialEq Event where
+  a == b = eqEvent a b
+
+-- The event a dispatch of name `t` and data `d` is.
+@pub
+eventOf : String -> Json -> Event
+eventOf t d =
+  case t of
+    "READY" -> Ready (readyOf d)
+    "RESUMED" -> Resumed
+    "MESSAGE_CREATE" -> MessageCreate (messageOf d)
+    "MESSAGE_UPDATE" -> MessageUpdate (messageOf d)
+    "MESSAGE_DELETE" -> MessageDelete (str "id" d) (str "channel_id" d) (optStr "guild_id" d)
+    "GUILD_CREATE" -> GuildCreate (guildOf d)
+    "GUILD_UPDATE" -> GuildUpdate (guildOf d)
+    "GUILD_DELETE" -> GuildDelete (str "id" d)
+    "INTERACTION_CREATE" -> InteractionCreate (interactionOf d)
+    _ -> Other t d
+
+guildId : Json -> Id
+guildId g = str "id" g
+
+shardPart : Json -> Vector Int
+shardPart x =
+  case J.asInt x of
+    Just n -> V.singleton n
+    Nothing -> V.empty
+
+@pub
+readyOf : Json -> ReadyInfo
+readyOf d =
+  ReadyInfo {
+    user = userOf (obj "user" d),
+    applicationId = str "id" (obj "application" d),
+    sessionId = str "session_id" d,
+    guilds = V.map guildId (list "guilds" d),
+    shard = V.concatMap shardPart (list "shard" d),
+    raw = d
+    }
+
+-- The dispatch's name an event came as.
+@pub
+eventName : Event -> String
+eventName e =
+  case e of
+    Ready _ -> "READY"
+    Resumed -> "RESUMED"
+    MessageCreate _ -> "MESSAGE_CREATE"
+    MessageUpdate _ -> "MESSAGE_UPDATE"
+    MessageDelete _ _ _ -> "MESSAGE_DELETE"
+    GuildCreate _ -> "GUILD_CREATE"
+    GuildUpdate _ -> "GUILD_UPDATE"
+    GuildDelete _ -> "GUILD_DELETE"
+    InteractionCreate _ -> "INTERACTION_CREATE"
+    Other t _ -> t

@@ -1,0 +1,232 @@
+-- A fake Discord on 127.0.0.1: an HTTP API that keeps every request it is
+-- sent and answers by a function, and a gateway that runs a script.
+
+use Std.Net as Net
+use Std.Net (Listener)
+use Std.Http as Http
+use Std.Http (Request, Response)
+use Std.Stm as Stm
+use Std.Thread as Thread
+use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Tuple (fst, snd)
+use WebSocket as Ws
+use WebSocket (Socket)
+use WebSocket.Message.*
+
+-- The token the tests use: what must never be seen.
+@pub
+secret : String
+secret = "test-token-for-murmur-not-a-real-one-0123456789"
+
+-- A fake API: where it is, what it has been sent, and its listener.
+@pub
+record Api = { base : String, seen : TVar (Vector Request), listener : Listener }
+
+-- What a fake API has been sent, as it is kept.
+@pub
+seenOf : Api -> TVar (Vector Request)
+seenOf api = api.seen
+
+-- Where a fake API is.
+@pub
+baseOf : Api -> String
+baseOf api = api.base
+
+-- A fake API answering each request by `answer`, given how many came
+-- before it.
+@pub
+@terminating
+fakeApi : (Int -> Request -> Response ! Eff) -> Api ! Eff
+fakeApi answer =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> fakeApi answer
+    Ok l ->
+      let
+        port =
+          case Net.port l of
+            Ok p -> p
+            Err _ -> 0
+      in let
+        seen = Stm.newTVarIO V.empty
+      in let
+        t =
+          Thread.spawn (\u ->
+            Http.onItsOwn (\v ->
+              Http.serveOn l (\req -> answer (Stm.atomically (\w -> keep seen req)) req)))
+      in Api { base = "http://127.0.0.1:${port}", seen = seen, listener = l }
+
+keep : TVar (Vector Request) -> Request -> Int ! Stm
+keep seen req =
+  let
+    before = Stm.readTVar seen
+  in let w = Stm.writeTVar seen (V.pushBack before req) in V.len before
+
+@pub
+requests : Api -> Vector Request ! Eff
+requests api = Stm.readTVarIO api.seen
+
+@pub
+shutdown : Api -> () ! Eff
+shutdown api = Net.closeListener api.listener
+
+-- What a fake API has been sent, once it is at least `n` requests or two
+-- seconds have passed. It takes the API's `seen`, not the API: a thread
+-- handed the API's listener would own it, and close it when it ended.
+@pub
+awaitSeen : TVar (Vector Request) -> Int -> Vector Request ! Eff
+awaitSeen seen n = awaitFrom seen n 40
+
+@terminating
+awaitFrom : TVar (Vector Request) -> Int -> Int -> Vector Request ! Eff
+awaitFrom seen n tries =
+  let
+    got = Stm.readTVarIO seen
+  in if V.len got >= n or tries <= 0 then got else let s = sleep 50 in awaitFrom seen n (tries - 1)
+
+@pub
+json : Int -> String -> Response
+json status body = Http.json status body
+
+-- A request's body, parsed.
+@pub
+bodyOf : Request -> Json
+bodyOf req =
+  case J.parse (Http.requestText req) of
+    Ok j -> j
+    Err _ -> J.jNull ()
+
+-- The first header of that name a request has, or "".
+@pub
+headerOf : String -> Request -> String
+headerOf name req = M.withDefault "" (Http.header name (Http.requestHeaders req))
+
+-- --- threads -----------------------------------------------------------------
+
+-- `body` on a thread of its own, if it gives up, saying so on standard
+-- error.
+@pub
+alone : (() -> () ! Eff) -> () ! Runtime
+alone body =
+  handle body () with
+    return x -> x
+    abort m k -> let a = putErr "a test's thread gave up: " in let b = putErr m in putErr "\n"
+
+-- What `body` answers, if it answers within `ms` milliseconds; `Nothing`
+-- if it does not, or gives up. It runs on a thread of its own, cancelled
+-- when the time is up.
+@pub
+within : {a : Type} -> Int -> (() -> a ! Eff) -> Maybe a ! Eff
+within ms body =
+  let
+    ch = Thread.newChannel ()
+  in let
+    t = Thread.spawn (\u -> alone (\v -> Thread.send ch (Just (body ()))))
+  in let
+    timer = Thread.spawn (\u -> let s = sleep ms in Thread.send ch Nothing)
+  in let got = Thread.receive ch in let c = Thread.cancel t in let d = Thread.cancel timer in got
+
+-- `body` on a thread of its own, its answer awaited with `Thread.await`:
+-- `Nothing` if it gave up.
+@pub
+spawnEff : {a : Type} -> (() -> a ! Eff) -> Task (Maybe a) ! Eff
+spawnEff body = Thread.spawn (\u -> guarded body)
+
+guarded : {a : Type} -> (() -> a ! Eff) -> Maybe a ! Runtime
+guarded body =
+  handle body () with
+    return x -> Just x
+    abort m k ->
+      let
+        a = putErr "a test's thread gave up: "
+      in let b = putErr m in let c = putErr "\n" in Nothing
+
+-- --- the gateway -------------------------------------------------------------
+
+-- A gateway listening on a free port: the listener and its URL.
+@pub
+@terminating
+gatewayListener : () -> (Listener, String) ! Eff
+gatewayListener u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> gatewayListener ()
+    Ok l ->
+      let
+        port =
+          case Net.port l of
+            Ok p -> p
+            Err _ -> 0
+      in (l, "ws://127.0.0.1:${port}")
+
+-- The next connection, its handshake answered.
+@pub
+nextConnection : Listener -> Result String Socket ! Eff
+nextConnection l =
+  case Ws.acceptOn l Ws.defaults of
+    Ok ws -> Ok ws
+    Err e -> Err (Ws.errorMessage e)
+
+-- A payload to the bot.
+@pub
+say : Socket -> Int -> Json -> () ! Eff
+say ws op d =
+  let
+    r = Ws.sendText ws (J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil))))
+  in ()
+
+-- A dispatch to the bot.
+@pub
+dispatchTo : Socket -> Int -> String -> Json -> () ! Eff
+dispatchTo ws s t d =
+  let
+    r =
+      Ws.sendText ws (J.render (J.jObject (V.fromList (("op", J.jInt 0) :: ("s", J.jInt s) :: ("t", J.jString t) :: ("d", d) :: Nil))))
+  in ()
+
+closeJson : Int -> Json
+closeJson code = J.jObject (V.singleton ("close", J.jInt code))
+
+-- What the bot sends next, within three seconds: a payload's JSON, or the
+-- close it ended with as `{"close": code}`.
+@pub
+@terminating
+hear : Socket -> (Json, Socket) ! Eff
+hear ws =
+  case Ws.receiveWithin 3000 ws of
+    Ok (Just (Text t), after) ->
+      (case J.parse t of
+        Ok j -> (j, after)
+        Err _ -> (J.jString t, after))
+    Ok (Just (Close code _), after) -> (closeJson code, after)
+    Ok (Just _, after) -> hear after
+    Ok (Nothing, after) -> (J.jObject (V.singleton ("silence", J.jBool True)), after)
+    Err e -> (closeJson (Ws.closeCode e), ws)
+
+-- What the bot sends next of opcode `op`, skipping heartbeats it sends
+-- meanwhile (each acknowledged), or the close or silence that came first.
+@pub
+@terminating
+hearOp : Socket -> Int -> (Json, Socket) ! Eff
+hearOp ws op =
+  case hear ws of
+    (j, after) ->
+      let
+        got = M.andThen J.asInt (J.get "op" j)
+      in if got == Just op
+        then (j, after)
+        else if got == Just 1
+          then let a = say after 11 (J.jNull ()) in hearOp after op
+          else if M.isJust got then hearOp after op else (j, after)
+
+-- The data of a payload.
+@pub
+dataOf : Json -> Json
+dataOf j = M.withDefault (J.jNull ()) (J.get "d" j)
+
+-- Close the connection to the bot with `code`.
+@pub
+closeWith : Socket -> Int -> String -> () ! Eff
+closeWith ws code why = let c = Ws.close ws code why in ()

@@ -1,0 +1,59 @@
+-- PingPong: a bot with two slash commands, and an answer to `!ping`.
+--
+--   DISCORD_TOKEN=… idyll run examples/PingPong
+--
+-- `/ping` answers "pong" at once. `/echo text:…` thinks first -- it defers --
+-- then says the text back. A message "!ping" is replied to; that needs the
+-- Message Content intent switched on for the bot in the Developer Portal.
+--
+-- Global commands can take a while to appear. Set DISCORD_GUILD to a
+-- server's id to register them there instead, where they show at once.
+--
+-- The token is read from the environment and goes nowhere else: not to the
+-- log, not into an error.
+
+use Std.Collections.Vector as V
+use Murmur
+
+ping : Command
+ping = slash "ping" "Answers pong" (\ctx i args -> let r = respond ctx i (text "pong") in ())
+
+echo : Command
+echo =
+  withOption (required (stringOption "text" "What to say")) (slash "echo" "Says it back" (\ctx i args ->
+    say ctx i (argText "text" args)))
+
+say : Context -> Interaction -> Maybe String -> () ! Eff
+say ctx i what =
+  let
+    d = defer ctx i False
+  in let
+    words =
+      case what of
+        Just w -> w
+        Nothing -> "nothing"
+  in let f = followUp ctx i (text "you said: ${words}") in ()
+
+onMessage : Context -> Message -> () ! Eff
+onMessage ctx m =
+  if Message.content m == "!ping" then let r = reply ctx m (text "pong") in () else ()
+
+onReady : Context -> ReadyInfo -> () ! Eff
+onReady ctx r = putStrLn "ready as ${User.username (ReadyInfo.user r)}"
+
+main : () -> () ! Eff
+main u =
+  case getEnv "DISCORD_TOKEN" of
+    Nothing -> putStrLn "set DISCORD_TOKEN to the bot's token"
+    Just t ->
+      let
+        b =
+          withHandlers { handlers | ready = onReady, message = onMessage } (withCommands (V.fromList (ping :: echo :: Nil)) (withIntents (V.fromList (Guilds :: GuildMessages :: MessageContent :: Nil)) (bot t)))
+      in let
+        registered =
+          case getEnv "DISCORD_GUILD" of
+            Just g -> registerIn g b
+            Nothing -> registerGlobally b
+      in case run registered of
+        Ok _ -> putStrLn "stopped"
+        Err e -> putStrLn (errorMessage e)

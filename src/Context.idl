@@ -1,0 +1,76 @@
+-- What a handler is given with each event: the REST client, the bot's
+-- application, and a way to talk back to the gateway the event came on.
+
+use Std.Json as J
+use Std.Json (Json)
+use Std.Stm as Stm
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Murmur.Rest (Rest)
+use Murmur.Model (Id)
+
+-- `rest`: the client every request goes through, sharing its rate limits
+-- with every other handler's. `applicationId`: the bot's application, as
+-- READY said; "" before READY. `outbox` and `stopping`: gateway payloads
+-- waiting to be sent, and whether the bot is to stop -- the gateway's loop
+-- reads both between messages.
+@pub
+record Context = { rest : Rest, applicationId : Id, outbox : TVar (Vector String), stopping : TVar Bool }
+
+-- The context of a bot that has no gateway: for calling the API alone, or
+-- in a test.
+@pub
+detached : Rest -> Id -> Context ! Eff
+detached r applicationId =
+  Context { rest = r, applicationId = applicationId, outbox = Stm.newTVarIO V.empty, stopping = Stm.newTVarIO False }
+
+-- The client a context's requests go through.
+@pub
+restOf : Context -> Rest
+restOf ctx = ctx.rest
+
+-- The payloads waiting to be sent on the gateway.
+@pub
+outboxOf : Context -> TVar (Vector String)
+outboxOf ctx = ctx.outbox
+
+-- The bot's application, as READY said; "" before READY.
+@pub
+applicationOf : Context -> Id
+applicationOf ctx = ctx.applicationId
+
+-- The context, its application known.
+@pub
+withApplication : Id -> Context -> Context
+withApplication id ctx = { ctx | applicationId = id }
+
+-- Ask the bot to stop: the gateway closes with 1000 and `run` returns.
+@pub
+stop : Context -> () ! Eff
+stop ctx = let s = ctx.stopping in Stm.atomically (\u -> Stm.writeTVar s True)
+
+-- Whether the bot has been asked to stop.
+@pub
+stopped : Context -> Bool ! Eff
+stopped ctx = Stm.readTVarIO ctx.stopping
+
+-- Send a payload on the gateway, `op` and `d`: it goes between messages,
+-- within a quarter of a second.
+@pub
+sendGateway : Context -> Int -> Json -> () ! Eff
+sendGateway ctx op d =
+  let
+    text = J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil)))
+  in let q = ctx.outbox in Stm.atomically (\u -> Stm.modifyTVar q (\xs -> V.pushBack xs text))
+
+-- Set the bot's presence: `status` is "online", "idle", "dnd" or
+-- "invisible", and `playing` what it is shown playing ("" for nothing).
+@pub
+setPresence : Context -> String -> String -> () ! Eff
+setPresence ctx status playing =
+  let
+    activities =
+      if playing == ""
+        then V.empty
+        else V.singleton (J.jObject (V.fromList (("name", J.jString playing) :: ("type", J.jInt 0) :: Nil)))
+  in sendGateway ctx 3 (J.jObject (V.fromList (("since", J.jNull ()) :: ("activities", J.jArray activities) :: ("status", J.jString status) :: ("afk", J.jBool False) :: Nil)))

@@ -1,0 +1,109 @@
+-- Reading Discord's JSON, forgivingly.
+--
+-- Discord adds fields to its objects all the time and leaves out those that
+-- do not apply, so a reader here takes what it knows and a default for what
+-- is missing, and never fails on something new. Every model also keeps the
+-- object it was read from, `raw`, for whatever it does not name.
+
+use Std.Json as J
+use Std.Json (Json)
+use Std.Maybe as M
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+-- The value at `key`, `Nothing` where it is missing or `null`.
+@pub
+field : String -> Json -> Maybe Json
+field key v =
+  case J.get key v of
+    Just x -> if J.isNull x then Nothing else Just x
+    Nothing -> Nothing
+
+-- The string at `key`, or "".
+@pub
+str : String -> Json -> String
+str key v = M.withDefault "" (M.andThen J.asString (field key v))
+
+-- The string at `key`, `Nothing` where it is missing or `null`.
+@pub
+optStr : String -> Json -> Maybe String
+optStr key v = M.andThen J.asString (field key v)
+
+-- The integer at `key`, or 0.
+@pub
+int : String -> Json -> Int
+int key v = M.withDefault 0 (M.andThen J.asInt (field key v))
+
+-- The number at `key` in milliseconds, it being in seconds, or 0: what
+-- `retry_after` is. Clamped to a minute before it is multiplied, so that a
+-- number of any size -- 1e300, a negative one, not a number -- is a wait of
+-- 0 to 60000.
+@pub
+millis : String -> Json -> Int
+millis key v =
+  case M.andThen J.asFloat (field key v) of
+    Just x ->
+      if isNaN x
+        then 0
+        else if 60.0 < x or x == 60.0
+          then 60000
+          else if 0.0 < x then floor (x * 1000.0 + 0.999) else 0
+    Nothing -> 0
+
+isNaN : Float -> Bool
+isNaN x = if x == x then False else True
+
+-- The boolean at `key`, or `False`.
+@pub
+bool : String -> Json -> Bool
+bool key v = M.withDefault False (M.andThen J.asBool (field key v))
+
+-- The array at `key`, or none.
+@pub
+list : String -> Json -> Vector Json
+list key v = M.withDefault V.empty (M.andThen J.asArray (field key v))
+
+-- The object at `key`, or an empty one.
+@pub
+obj : String -> Json -> Json
+obj key v = M.withDefault (J.jObject V.empty) (field key v)
+
+-- The strings of the array at `key`.
+@pub
+strs : String -> Json -> Vector String
+strs key v = V.concatMap asStrings (list key v)
+
+asStrings : Json -> Vector String
+asStrings x =
+  case J.asString x of
+    Just s -> V.singleton s
+    Nothing -> V.empty
+
+-- --- writing -----------------------------------------------------------------
+
+-- An object of the fields that are there: `Nothing` leaves its field out.
+@pub
+object : List (String, Maybe Json) -> Json
+object fields = J.jObject (V.fromList (present fields))
+
+present : List (String, Maybe Json) -> List (String, Json)
+present Nil = Nil
+present ((k, Just x) :: rest) = (k, x) :: present rest
+present ((k, Nothing) :: rest) = present rest
+
+-- A string field, left out where it is empty.
+@pub
+nonEmpty : String -> Maybe Json
+nonEmpty s = if s == "" then Nothing else Just (J.jString s)
+
+@pub
+string : String -> Maybe Json
+string s = Just (J.jString s)
+
+@pub
+integer : Int -> Maybe Json
+integer n = Just (J.jInt n)
+
+@pub
+boolean : Bool -> Maybe Json
+boolean b = Just (J.jBool b)

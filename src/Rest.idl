@@ -1,0 +1,398 @@
+-- Discord's HTTP API: one request at a time, authorised, within the rate
+-- limits, and answered with JSON or a typed error.
+--
+-- Every request carries a User-Agent of the form Discord asks for,
+-- `DiscordBot (url, version)`, and `Authorization: Bot <token>` -- but an
+-- interaction's callback and a webhook's with its token, which carry their
+-- own. Before it goes, it waits for its bucket and for the global limit
+-- (`Murmur.RateLimit`); after it, the response's headers update what is
+-- known. A 429 is waited out and the request sent again, up to `retries`
+-- times; a wait that would go past the request's `patience` is
+-- `RateLimited` at once. A path or a header that could be read as more than
+-- it is is `Refused`, unsent.
+--
+-- The limits are kept in a `TVar`, so every thread that has the same `Rest`
+-- -- each event's handler has it, in its `Context` -- waits on the same
+-- buckets.
+
+use Std.Net as Net
+use Std.Tls as Tls
+use Std.Http as Http
+use Std.Http (Response, Url, urlScheme, urlHost, urlPort, urlTarget)
+use Std.Json as J
+use Std.Json (Json)
+use Std.Stm as Stm
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.Maybe as M
+use Std.Tuple (fst, snd)
+use Std.Bool (not)
+use Std.Num.Int (max, min)
+use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesPush, bytesToHex)
+use Murmur.Secret (Token, reveal, redact)
+use Murmur.Decode (str, int, millis, bool, field)
+use Murmur.RateLimit as RL
+use Murmur.RateLimit (Limits)
+
+-- What a request can fail with.
+--
+-- `Http status code message`: Discord answered with an error -- the HTTP
+-- status, Discord's own error code (0 where it gave none; 10003 is "Unknown
+-- Channel", 50013 "Missing Permissions"), and its message, with any field
+-- errors after it. `Unauthorized`: the token was refused (401), a bot that
+-- has been reset or a typo. `RateLimited ms`: still rate limited after every
+-- retry; try again after this many milliseconds. `Transport`: the request
+-- never got an answer (the connection, TLS, a timeout). `Malformed`: an
+-- answer that was not what the request expects. `Gateway code why`: the
+-- gateway closed and cannot be reconnected to. `Refused`: a request this
+-- package will not send -- an id that is not a snowflake, a token or a
+-- header with what does not belong in one (a line break, a `/`, a space),
+-- which could make it another request.
+@derive(Debug, PartialEq)
+@pub
+data Error
+  = Http Int Int String
+    | Unauthorized String
+    | RateLimited Int
+    | Transport String
+    | Malformed String
+    | Gateway Int String
+    | Refused String
+
+use Error.*
+
+-- The error as a sentence. No token is ever in it.
+@pub
+errorMessage : Error -> String
+errorMessage e =
+  case e of
+    Http status code message ->
+      if code == 0
+        then "HTTP ${status}: ${message}"
+        else "HTTP ${status} (Discord error ${code}): ${message}"
+    Unauthorized message -> "the token was refused: ${message}"
+    RateLimited ms -> "still rate limited: retry after ${ms} ms"
+    Transport why -> "no answer: ${why}"
+    Malformed why -> "an unexpected answer: ${why}"
+    Gateway code why -> "the gateway closed (${code}): ${why}"
+    Refused why -> "not sent: ${why}"
+
+-- A client of Discord's HTTP API. `base` is "https://discord.com/api/v10",
+-- or a test's server; `agent` the User-Agent sent; `retries` how many times
+-- a request that met a 429 is sent again; `patience` the longest, in
+-- milliseconds, a request waits for the rate limits in all: a wait that
+-- would go past it is `RateLimited` at once.
+@pub
+record Rest = { token : Token, base : String, agent : String, limits : TVar Limits, retries : Int, patience : Int }
+
+-- The version of the API this package is written against.
+@pub
+apiVersion : Int
+apiVersion = 10
+
+@pub
+discordApi : String
+discordApi = "https://discord.com/api/v10"
+
+@pub
+version : String
+version = "0.1.0"
+
+@pub
+userAgent : String
+userAgent = "DiscordBot (https://github.com/idyll-org/Murmur, ${version})"
+
+-- A client for `token`, of the real API.
+@pub
+rest : Token -> Rest ! Eff
+rest t = restAt discordApi t
+
+-- A client for `token` of the API at `base`: a test's server, a proxy.
+@pub
+restAt : String -> Token -> Rest ! Eff
+restAt base t =
+  Rest { token = t, base = base, agent = userAgent, limits = Stm.newTVarIO RL.fresh, retries = 3, patience = RL.maxWait }
+
+-- Milliseconds by the monotonic clock.
+clock : () -> Int ! Eff
+clock u = monotonic () / 1000000
+
+-- --- requests ----------------------------------------------------------------
+
+-- `method` of `path` (from the base: "/channels/123/messages"), with `body`
+-- as JSON where there is one: the answer's JSON, `null` for a 204.
+@pub
+call : Rest -> String -> String -> Maybe Json -> Result Error Json ! Eff
+call r method path body = callWith r method path body V.empty
+
+-- The same, with more headers: an `X-Audit-Log-Reason`, which is
+-- percent-encoded as Discord asks. A path or a header that could be read as
+-- more than it is -- a line break, a space, a `..` -- is `Refused`, unsent.
+@pub
+callWith
+   : Rest
+  -> String
+  -> String
+  -> Maybe Json
+  -> Vector (String, String)
+  -> Result Error Json ! Eff
+callWith r method path body extra =
+  case checkRequest method path extra of
+    Just why -> Err (Refused (redact r.token why))
+    Nothing ->
+      let
+        headers = V.map encodeReason extra
+      in let
+        deadline = clock () + r.patience
+      in attempt r method path body headers (RL.routeOf method path) (RL.majorOf path) 0 deadline
+
+isUpper : Char -> Bool
+isUpper c = c >= 'A' and c <= 'Z'
+
+badSegment : String -> Bool
+badSegment g = g == "" or g == "." or g == ".." or not (L.all segmentChar (S.chars g))
+
+-- Why a request may not go as it is, if it may not.
+checkRequest : String -> String -> Vector (String, String) -> Maybe String
+checkRequest method path extra =
+  let
+    cut = M.withDefault (S.byteLength path) (S.indexOf "?" path)
+  in let
+    segs = L.drop 1 (S.split "/" (S.take path cut))
+  in if method == "" or not (L.all isUpper (S.chars method))
+    then Just "the method `${method}`"
+    else if not (S.startsWith "/" path)
+      then Just "a path that does not start with `/`"
+      else if L.any badSegment segs
+        then Just "a path segment that is not an id, a name or a token: `${S.take path cut}`"
+        else if not (L.all queryChar (S.chars (S.drop path cut)))
+          then Just "a query with a space or a control character"
+          else if S.contains "#" path
+            then Just "a `#` in the path or the query"
+            else V.foldl checkHeader Nothing extra
+
+checkHeader : Maybe String -> (String, String) -> Maybe String
+checkHeader found h =
+  case found of
+    Just why -> Just why
+    Nothing ->
+      let
+        n = fst h
+      in let
+        v = snd h
+      in if n == "" or not (L.all tokenChar (S.chars n))
+        then Just "the header name `${n}`"
+        else if L.any (\x -> x == S.toLower n) reserved
+          then Just "the header `${n}`, which this package sets itself"
+          else if L.any controlChar (S.chars v)
+            then Just "a line break or a control character in the header `${n}`"
+            else Nothing
+
+controlChar : Char -> Bool
+controlChar c = charCode c < 32 or charCode c == 127
+
+-- Headers a caller may not set: this package sets them, and a second of
+-- any would make the request mean something else.
+reserved : List String
+reserved =
+  "host" :: "authorization" :: "content-length" :: "transfer-encoding" :: "connection" :: Nil
+
+segmentChar : Char -> Bool
+segmentChar c =
+  (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9')
+    or c == '-' or c == '_' or c == '.' or c == '@' or c == '~'
+
+tokenChar : Char -> Bool
+tokenChar c = segmentChar c and c != '@' and c != '.'
+
+queryChar : Char -> Bool
+queryChar c = charCode c > 32 and charCode c < 127
+
+-- An `X-Audit-Log-Reason` header with its value percent-encoded.
+encodeReason : (String, String) -> (String, String)
+encodeReason h =
+  if S.toLower (fst h) == "x-audit-log-reason" then (fst h, percentEncode (snd h)) else h
+
+-- Every byte but the unreserved ones (RFC 3986) as `%XX`.
+@pub
+percentEncode : String -> String
+percentEncode s =
+  let
+    b = stringToBytes s
+  in S.concatAll (V.toList (V.map (\i ->
+    escapeByte (toInt (arrayGetOr (toUInt8 0) b i))) (V.range 0 (arrayLen b))))
+
+escapeByte : Int -> String
+escapeByte c =
+  if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57)
+    or c == 45 or c == 46 or c == 95 or c == 126
+    then bytesToString (bytesPush bytesEmpty c)
+    else "%" ++ S.toUpper (bytesToHex (bytesPush bytesEmpty c))
+
+@terminating
+attempt
+   : Rest
+  -> String
+  -> String
+  -> Maybe Json
+  -> Vector (String, String)
+  -> String
+  -> String
+  -> Int
+  -> Int
+  -> Result Error Json ! Eff
+attempt r method path body extra route major tries deadline =
+  let
+    now = clock ()
+  in let
+    limits = r.limits
+  in let
+    wait = Stm.atomically (\u -> takeTurn limits route major now)
+  in if wait > 0
+    then (if now + wait > deadline
+      then Err (RateLimited wait)
+      else let s = sleep wait in attempt r method path body extra route major tries deadline)
+    else case exchange r method path body extra of
+      Err why -> Err (Transport (redact r.token why))
+      Ok resp ->
+        let
+          text = Http.bodyText resp
+        in let
+          parsed = if S.trim text == "" then Ok (J.jNull ()) else J.parse text
+        in let
+          json =
+            case parsed of
+              Ok j -> j
+              Err _ -> J.jNull ()
+        in let
+          status = resp.status
+        in let
+          headers = Http.responseHeaders resp
+        in let
+          retryAfter = if status == 429 then millis "retry_after" json else 0
+        in let
+          global = status == 429 and bool "global" json
+        in let
+          later = clock ()
+        in let
+          u =
+            Stm.atomically (\v ->
+              Stm.modifyTVar limits (\l ->
+                RL.observe l route major status headers retryAfter global later))
+        in if status == 429
+          then (if tries < r.retries
+            then attempt r method path body extra route major (tries + 1) deadline
+            else Err (RateLimited (max (RL.clampWait retryAfter) 1)))
+          else if status >= 200 and status < 300
+            then (case parsed of
+              Ok j -> Ok j
+              Err why -> Err (Malformed (redact r.token "the body is not JSON: ${S.take why 200}")))
+            else Err (failure r status json text)
+
+-- A turn for a request on `route`: 0 when it may go, counted; or how long
+-- to wait before asking again.
+takeTurn : TVar Limits -> String -> String -> Int -> Int ! Stm
+takeTurn limits route major now =
+  let
+    got = RL.acquire (Stm.readTVar limits) route major now
+  in let w = Stm.writeTVar limits (snd got) in fst got
+
+-- An error status, as an error.
+failure : Rest -> Int -> Json -> String -> Error
+failure r status json text =
+  let
+    message = if str "message" json != "" then str "message" json else text
+  in let
+    details =
+      case field "errors" json of
+        Just e -> " ${J.render e}"
+        Nothing -> ""
+  in -- Redacted whole, then cut short: cut first, a token across the cut
+  -- would be half shown.
+  let
+    said = S.take (redact r.token (message ++ details)) 400
+  in if status == 401 then Unauthorized said else Http status (int "code" json) said
+
+-- --- the wire ----------------------------------------------------------------
+
+-- One request and its response, on a connection of its own.
+exchange
+   : Rest
+  -> String
+  -> String
+  -> Maybe Json
+  -> Vector (String, String)
+  -> Result String Response ! Eff
+exchange r method path body extra =
+  case Http.parseUrl (r.base ++ path) of
+    Err why -> Err why
+    Ok u ->
+      case Net.connect (urlHost u) (urlPort u) of
+        Err why -> Err why
+        Ok plain ->
+          let
+            t0 = Net.setTimeout plain 30000
+          in case (if urlScheme u == "https" then Tls.connect plain (urlHost u) else Ok plain) of
+            Err why -> let c = Net.close plain in Err why
+            Ok s ->
+              let
+                t = Net.setTimeout s 30000
+              in let
+                payload =
+                  case body of
+                    Just j -> stringToBytes (J.render j)
+                    Nothing -> bytesEmpty
+              in let
+                host =
+                  if urlPort u == 80 or urlPort u == 443
+                    then urlHost u
+                    else "${urlHost u}:${urlPort u}"
+              in let
+                typed =
+                  case body of
+                    Just _ -> V.singleton ("Content-Type", "application/json")
+                    Nothing -> V.empty
+              in let
+                sized =
+                  if arrayLen payload > 0 or method == "POST" or method == "PUT" or method == "PATCH"
+                    then V.singleton ("Content-Length", showInt (arrayLen payload))
+                    else V.empty
+              in let
+                auth =
+                  if needsAuth path
+                    then V.singleton ("Authorization", "Bot ${reveal r.token}")
+                    else V.empty
+              in let
+                headers =
+                  V.concat (V.fromList (V.fromList (("Host", host) :: ("User-Agent", r.agent) :: ("Connection", "close") :: Nil) :: auth :: typed :: sized :: extra :: Nil))
+              in let
+                head = "${method} ${urlTarget u} HTTP/1.1\r\n${lines headers}\r\n"
+              in let
+                sent =
+                  case Net.writeText s head of
+                    Err why -> Err why
+                    Ok _ -> if arrayLen payload == 0 then Ok () else Net.write s payload
+              in let
+                got =
+                  case sent of
+                    Err why -> Err why
+                    Ok _ -> Http.readResponse s
+              in let c = Net.close s in got
+
+-- Whether a path is the bot's to authorise. An interaction's callback and a
+-- webhook's with its token are authorised by that token, in the path, and
+-- are sent without the bot's.
+@pub
+needsAuth : String -> Bool
+needsAuth path =
+  let
+    segs = V.fromList (S.split "/" path)
+  in not (V.getOr "" segs 1 == "interactions") and not (V.getOr "" segs 1 == "webhooks" and V.len segs >= 4)
+
+headerLine : (String, String) -> String
+headerLine h = "${fst h}: ${snd h}\r\n"
+
+lines : Vector (String, String) -> String
+lines headers = S.concatAll (V.toList (V.map headerLine headers))

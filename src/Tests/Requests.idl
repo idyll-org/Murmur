@@ -1,0 +1,419 @@
+-- The REST client against a fake API: what it sends, what it makes of the
+-- answers, and how it keeps to the rate limits.
+
+use Std.Test (assertEq, assertTrue, failWith)
+use Std.String as S
+use Std.Json as J
+use Std.Json (Json)
+use Std.Http as Http
+use Std.Http (Request, Response)
+use Std.Time as Time
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Tuple (fst, snd)
+use Murmur.Secret (token)
+use Murmur.Rest (Rest, Error, restAt, userAgent, errorMessage, callWith)
+use Murmur.Rest.Error.*
+use Murmur.Api.*
+use Murmur.Context (Context, detached, restOf)
+use Murmur.Model (Message, Interaction, User, text, interactionOf, ephemeral)
+use Murmur.Tests.Fake (secret, fakeApi, baseOf, requests, shutdown, json, bodyOf, headerOf)
+
+sentMessage : String
+sentMessage =
+  "{\"id\":\"99\",\"channel_id\":\"123\",\"content\":\"pong\",\"author\":{\"id\":\"1\",\"username\":\"murmur\",\"bot\":true}}"
+
+obj : List (String, Json) -> Json
+obj fields = J.jObject (V.fromList fields)
+
+strs : List String -> Vector String
+strs xs = V.fromList xs
+
+@test
+aMessageIsSent : () -> () ! Eff
+aMessageIsSent u =
+  let
+    api = fakeApi (\n req -> json 200 sentMessage)
+  in let
+    r = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    got = createMessage r "123" (text "pong")
+  in let
+    seen = requests api
+  in let
+    x = shutdown api
+  in case (got, V.get seen 0) of
+    (Ok m, Just req) ->
+      let
+        a =
+          assertEq (Message.id m, (Message.content m, User.bot (Message.author m))) ("99", ("pong", True)) "the message made"
+      in let
+        b = assertEq (req.method, req.path) ("POST", "/channels/123/messages") "the endpoint"
+      in let
+        c = assertEq (headerOf "Authorization" req) "Bot ${secret}" "authorised"
+      in let
+        d = assertEq (headerOf "User-Agent" req) userAgent "the User-Agent"
+      in let
+        e = assertTrue (S.startsWith "DiscordBot (" userAgent) "of the form Discord asks"
+      in let
+        f = assertEq (headerOf "Content-Type" req) "application/json" "JSON"
+      in assertEq (J.get "content" (bodyOf req)) (Just (J.jString "pong")) "the body"
+    _ -> failWith "expected a message and a request"
+
+typedErrors : Int -> Request -> Response
+typedErrors n req =
+  if req.path == "/channels/404"
+    then json 404 "{\"message\":\"Unknown Channel\",\"code\":10003}"
+    else if req.path == "/channels/403"
+      then json 403 "{\"message\":\"Missing Permissions\",\"code\":50013}"
+      else if req.path == "/channels/400"
+        then json 400 "{\"message\":\"Invalid Form Body\",\"code\":50035,\"errors\":{\"content\":{\"_errors\":[{\"code\":\"BASE_TYPE_MAX_LENGTH\"}]}}}"
+        else if req.path == "/channels/401"
+          then json 401 "{\"message\":\"401: Unauthorized\",\"code\":0}"
+          else if req.path == "/channels/777" then json 200 "not json" else json 500 ""
+
+errorOf : {a : Type} -> Result Error a -> Maybe Error
+errorOf res =
+  case res of
+    Err (Malformed _) -> Just (Malformed "")
+    Err e -> Just e
+    Ok _ -> Nothing
+
+@test
+errorsAreTyped : () -> () ! Eff
+errorsAreTyped u =
+  let
+    api = fakeApi typedErrors
+  in let
+    r = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    results = V.map (\c -> getChannel r c) (strs ("404" :: "403" :: "401" :: "777" :: Nil))
+  in let
+    invalid = getChannel r "400"
+  in let
+    x = shutdown api
+  in let
+    a =
+      assertEq (V.map errorOf results) (V.fromList (Just (Http 404 10003 "Unknown Channel") :: Just (Http 403 50013 "Missing Permissions") :: Just (Unauthorized "401: Unauthorized") :: Just (Malformed "") :: Nil)) "each error"
+  in case invalid of
+    Err (Http 400 50035 message) ->
+      assertTrue (S.contains "BASE_TYPE_MAX_LENGTH" message) "the field errors, said"
+    other -> failWith "expected a 400"
+
+isOk : {a : Type} -> Result Error a -> Bool
+isOk r =
+  case r of
+    Ok _ -> True
+    Err _ -> False
+
+errOf : {a : Type} -> Result Error a -> Maybe Error
+errOf r =
+  case r of
+    Err e -> Just e
+    Ok _ -> Nothing
+
+-- A 429 is waited out, for as long as it says, and the request sent again.
+@test
+a429IsRetried : () -> () ! Eff
+a429IsRetried u =
+  let
+    api =
+      fakeApi (\n req ->
+        if n == 0
+          then json 429 "{\"message\":\"You are being rate limited.\",\"retry_after\":0.3,\"global\":false}"
+          else json 200 sentMessage)
+  in let
+    r = detached (restAt (baseOf api) (token secret)) ""
+  in case Time.timed (\v -> createMessage r "123" (text "pong")) of
+    (got, took) ->
+      let
+        seen = requests api
+      in let
+        x = shutdown api
+      in let
+        a = assertTrue (isOk got) "it went in the end"
+      in let b = assertEq (V.len seen) 2 "twice" in assertTrue (took >= 300000000) "after 300 ms"
+
+-- A route still limited after every retry gives up, saying how long.
+@test
+aRouteThatStaysLimited : () -> () ! Eff
+aRouteThatStaysLimited u =
+  let
+    api =
+      fakeApi (\n req ->
+        json 429 "{\"message\":\"slow down\",\"retry_after\":0.05,\"global\":false}")
+  in let
+    r = detached { (restAt (baseOf api) (token secret)) | retries = 2 } ""
+  in let
+    got = getChannel r "1"
+  in let
+    seen = requests api
+  in let
+    x = shutdown api
+  in let
+    a = assertEq (V.len seen) 3 "the first and two retries"
+  in assertEq (errOf got) (Just (RateLimited 50)) "rate limited"
+
+limited : String -> String -> String -> Response
+limited left after body =
+  Http.withHeader "X-RateLimit-Bucket" "b1" (Http.withHeader "X-RateLimit-Remaining" left (Http.withHeader "X-RateLimit-Reset-After" after (json 200 body)))
+
+-- A bucket the API says is empty holds the next request on that route until
+-- it resets, and not another channel's.
+@test
+anEmptyBucketWaits : () -> () ! Eff
+anEmptyBucketWaits u =
+  let
+    api = fakeApi (\n req -> limited "0" "0.4" sentMessage)
+  in let
+    r = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    first = createMessage r "123" (text "a")
+  in let
+    quick = snd (Time.timed (\v -> createMessage r "456" (text "b")))
+  in let
+    slow = snd (Time.timed (\v -> createMessage r "123" (text "c")))
+  in let
+    x = shutdown api
+  in let
+    a = assertTrue (quick < 300000000) "another channel goes at once"
+  in assertTrue (slow >= 300000000) "the same channel waits for the reset"
+
+-- A global 429 holds every route.
+@test
+aGlobal429HoldsEveryRoute : () -> () ! Eff
+aGlobal429HoldsEveryRoute u =
+  let
+    api =
+      fakeApi (\n req ->
+        if n == 0
+          then json 429 "{\"message\":\"global\",\"retry_after\":0.4,\"global\":true}"
+          else json 200 sentMessage)
+  in let
+    r = detached { (restAt (baseOf api) (token secret)) | retries = 0 } ""
+  in let
+    first = createMessage r "123" (text "a")
+  in let
+    took = snd (Time.timed (\v -> getGuild r "9"))
+  in let
+    x = shutdown api
+  in let
+    a = assertEq (errOf first) (Just (RateLimited 400)) "the first gave up"
+  in assertTrue (took >= 300000000) "and a guild's request waited too"
+
+interaction : Interaction
+interaction =
+  interactionOf (obj (("id", J.jString "555") :: ("application_id", J.jString "777") :: ("type", J.jInt 2) :: ("token", J.jString "itoken-abc") :: ("channel_id", J.jString "1") :: Nil))
+
+callbacks : Int -> Request -> Response
+callbacks n req =
+  if req.method == "POST" and S.contains "/callback" req.path
+    then Http.text 204 ""
+    else json 200 sentMessage
+
+line : Request -> String
+line q = "${q.method} ${q.path}"
+
+-- Answering an interaction: at once, or deferred and then followed up.
+@test
+answeringAnInteraction : () -> () ! Eff
+answeringAnInteraction u =
+  let
+    api = fakeApi callbacks
+  in let
+    r = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    a = respond r interaction (text "pong")
+  in let
+    b = defer r interaction True
+  in let
+    c = followUp r interaction (text "later")
+  in let
+    d = editReply r interaction (text "edited")
+  in let
+    e = deleteReply r interaction
+  in let
+    seen = requests api
+  in let
+    x = shutdown api
+  in let
+    f = assertEq (a, b) (Ok (), Ok ()) "both answers taken"
+  in let
+    g =
+      assertEq (V.map line seen) (strs ("POST /interactions/555/itoken-abc/callback" :: "POST /interactions/555/itoken-abc/callback" :: "POST /webhooks/777/itoken-abc" :: "PATCH /webhooks/777/itoken-abc/messages/@original" :: "DELETE /webhooks/777/itoken-abc/messages/@original" :: Nil)) "the endpoints"
+  in let
+    unauthorised =
+      assertTrue (V.all (\q ->
+        headerOf "Authorization" q == "") seen) "none carries the bot's token"
+  in let
+    bodies = V.map bodyOf seen
+  in let
+    h =
+      assertEq (J.get "type" (V.getOr (J.jNull ()) bodies 0)) (Just (J.jInt 4)) "a message, at once"
+  in let
+    i =
+      assertEq (J.path (strs ("data" :: "content" :: Nil)) (V.getOr (J.jNull ()) bodies 0)) (Just (J.jString "pong")) "saying pong"
+  in let
+    j = assertEq (J.get "type" (V.getOr (J.jNull ()) bodies 1)) (Just (J.jInt 5)) "deferred"
+  in assertEq (J.path (strs ("data" :: "flags" :: Nil)) (V.getOr (J.jNull ()) bodies 1)) (Just (J.jInt 64)) "ephemerally"
+
+lineWithBody : Request -> String
+lineWithBody q = "${q.method} ${q.path} ${Http.requestText q}"
+
+@test
+registeringCommands : () -> () ! Eff
+registeringCommands u =
+  let
+    api = fakeApi (\n req -> json 200 "[]")
+  in let
+    r = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    a = putGlobalCommands r "777" (V.singleton (obj (("name", J.jString "ping") :: Nil)))
+  in let
+    b = putGuildCommands r "777" "42" V.empty
+  in let
+    seen = requests api
+  in let
+    x = shutdown api
+  in assertEq (V.map lineWithBody seen) (strs ("PUT /applications/777/commands [{\"name\":\"ping\"}]" :: "PUT /applications/777/guilds/42/commands []" :: Nil)) "bulk overwrites"
+
+@test
+theGatewaysAddress : () -> () ! Eff
+theGatewaysAddress u =
+  let
+    api =
+      fakeApi (\n req ->
+        json 200 "{\"url\":\"wss://gateway.discord.gg\",\"shards\":1,\"session_start_limit\":{\"total\":1000,\"remaining\":999,\"reset_after\":0,\"max_concurrency\":1}}")
+  in let
+    r = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    got = gatewayInfo r
+  in let
+    x = shutdown api
+  in assertEq got (Ok (GatewayInfo { url = "wss://gateway.discord.gg", shards = 1, sessionsLeft = 999, resetAfter = 0, maxConcurrency = 1 })) "GET /gateway/bot"
+
+refused : {a : Type} -> Result Error a -> Bool
+refused r =
+  case r of
+    Err (Refused _) -> True
+    _ -> False
+
+-- What could make a request into another is refused before anything is
+-- sent: a header with a line break, a token that is a path, an id that is
+-- not one, a request line in a path.
+@test
+injectionIsRefused : () -> () ! Eff
+injectionIsRefused u =
+  let
+    api = fakeApi (\n req -> json 200 sentMessage)
+  in let
+    ctx = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    header =
+      callWith (restOf ctx) "DELETE" "/channels/1/messages/2" Nothing (V.singleton ("X-Audit-Log-Reason", "spam\r\nX-Injected: yes"))
+  in let
+    walker =
+      interactionOf (obj (("id", J.jString "1") :: ("application_id", J.jString "2") :: ("token", J.jString "../../../channels/42/messages?x=") :: Nil))
+  in let
+    traversal = respond ctx walker (text "hi")
+  in let
+    badId = createMessage ctx "42/../../guilds/1" (text "hi")
+  in let
+    spaced = callWith (restOf ctx) "GET" "/channels/1 HTTP/1.1\r\nX: y" Nothing V.empty
+  in let
+    seen = requests api
+  in let
+    x = shutdown api
+  in let
+    a = assertTrue (refused header) "a line break in a header"
+  in let
+    b = assertTrue (refused traversal) "a token that walks up the path"
+  in let
+    c = assertTrue (refused badId) "an id that is not one"
+  in let
+    d = assertTrue (refused spaced) "a request line in the path"
+  in assertEq (V.len seen) 0 "nothing reached the server"
+
+-- An audit log reason goes percent-encoded, as Discord asks.
+@test
+anAuditReasonIsEncoded : () -> () ! Eff
+anAuditReasonIsEncoded u =
+  let
+    api = fakeApi (\n req -> Http.text 204 "")
+  in let
+    ctx = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    r =
+      callWith (restOf ctx) "DELETE" "/channels/1/messages/2" Nothing (V.singleton ("X-Audit-Log-Reason", "spam, über"))
+  in let
+    seen = requests api
+  in let
+    x = shutdown api
+  in assertEq (V.map (\q ->
+    headerOf "X-Audit-Log-Reason" q) seen) (strs ("spam%2C%20%C3%BCber" :: Nil)) "encoded"
+
+aMinute : {a : Type} -> Result Error a -> Bool
+aMinute r =
+  case r of
+    Err (RateLimited ms) -> ms > 59000 and ms <= 60000
+    _ -> False
+
+rateLimited : {a : Type} -> Result Error a -> Bool
+rateLimited r =
+  case r of
+    Err (RateLimited _) -> True
+    _ -> False
+
+-- A retry_after of any size is a minute at most, and a wait past the
+-- request's patience is `RateLimited` at once rather than slept.
+@test
+aHugeRetryAfterDoesNotHang : () -> () ! Eff
+aHugeRetryAfterDoesNotHang u =
+  let
+    api = fakeApi (\n req -> json 429 "{\"message\":\"no\",\"retry_after\":1e300,\"global\":true}")
+  in let
+    r = { (restAt (baseOf api) (token secret)) | patience = 2000 }
+  in let
+    ctx = detached r ""
+  in case Time.timed (\v -> getChannel ctx "1") of
+    (first, took) ->
+      case Time.timed (\v -> getGuild ctx "2") of
+        (second, took2) ->
+          let
+            x = shutdown api
+          in let
+            a = assertTrue (aMinute first) "a minute, not 1e300 seconds"
+          in let
+            b = assertTrue (rateLimited second) "every route held, and not slept"
+          in assertTrue (took + took2 < 1000000000) "both at once"
+
+-- A `#` in a query, and headers this package sets itself, are refused too.
+@test
+reservedHeadersAndFragmentsAreRefused : () -> () ! Eff
+reservedHeadersAndFragmentsAreRefused u =
+  let
+    api = fakeApi (\n req -> json 200 sentMessage)
+  in let
+    ctx = detached (restAt (baseOf api) (token secret)) ""
+  in let
+    hash = callWith (restOf ctx) "GET" "/guilds/1?with_counts=true#x" Nothing V.empty
+  in let
+    host = callWith (restOf ctx) "GET" "/guilds/1" Nothing (V.singleton ("Host", "evil.example"))
+  in let
+    auth =
+      callWith (restOf ctx) "GET" "/guilds/1" Nothing (V.singleton ("authorization", "Bot other"))
+  in let
+    length = callWith (restOf ctx) "GET" "/guilds/1" Nothing (V.singleton ("Content-Length", "0"))
+  in let
+    seen = requests api
+  in let
+    x = shutdown api
+  in let
+    a = assertTrue (refused hash) "a fragment"
+  in let
+    b = assertTrue (refused host) "Host"
+  in let
+    c = assertTrue (refused auth) "Authorization, in any case"
+  in let
+    d = assertTrue (refused length) "Content-Length"
+  in assertEq (V.len seen) 0 "nothing reached the server"
