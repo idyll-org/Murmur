@@ -290,7 +290,13 @@ theGatewaysAddress u =
     got = gatewayInfo r
   in let
     x = shutdown api
-  in assertEq got (Ok (GatewayInfo { url = "wss://gateway.discord.gg", shards = 1, sessionsLeft = 999, resetAfter = 0, maxConcurrency = 1 })) "GET /gateway/bot"
+  in assertEq got (Ok (GatewayInfo {
+    url = "wss://gateway.discord.gg",
+    shards = 1,
+    sessionsLeft = 999,
+    resetAfter = 0,
+    maxConcurrency = 1
+  })) "GET /gateway/bot"
 
 refused : {a : Type} -> Result Error a -> Bool
 refused r =

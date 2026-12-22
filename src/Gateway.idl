@@ -68,7 +68,12 @@ parsePayload text =
       case M.andThen J.asInt (J.get "op" v) of
         Nothing -> Nothing
         Just op ->
-          Just (Payload { op = op, d = M.withDefault (J.jNull ()) (J.get "d" v), s = M.andThen J.asInt (field "s" v), t = str "t" v })
+          Just (Payload {
+            op = op,
+            d = M.withDefault (J.jNull ()) (J.get "d" v),
+            s = M.andThen J.asInt (field "s" v),
+            t = str "t" v
+          })
 
 -- Opcodes.
 @pub
@@ -118,7 +123,17 @@ payload op d = J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) ::
 -- between heartbeats, from HELLO; `acked` whether the last heartbeat was
 -- acknowledged.
 @pub
-record Session = { token : Token, intents : Int, shard : Int, shards : Int, seq : Maybe Int, sessionId : String, resumeUrl : String, interval : Int, acked : Bool }
+record Session = {
+  token : Token,
+  intents : Int,
+  shard : Int,
+  shards : Int,
+  seq : Maybe Int,
+  sessionId : String,
+  resumeUrl : String,
+  interval : Int,
+  acked : Bool
+}
 
 debugSession : Session -> String
 debugSession s =
@@ -138,7 +153,17 @@ instance PartialEq Session where
 @pub
 session : Token -> Int -> Int -> Int -> Session
 session t intents shard shards =
-  Session { token = t, intents = intents, shard = shard, shards = shards, seq = Nothing, sessionId = "", resumeUrl = "", interval = 0, acked = True }
+  Session {
+    token = t,
+    intents = intents,
+    shard = shard,
+    shards = shards,
+    seq = Nothing,
+    sessionId = "",
+    resumeUrl = "",
+    interval = 0,
+    acked = True
+  }
 
 -- Whether a new connection would resume rather than identify.
 @pub
@@ -167,7 +192,13 @@ data Input = Got Payload | Beat | Closed Int String
 -- waiting this many milliseconds at least. `Stop`: trying again cannot help.
 @derive(Debug, PartialEq)
 @pub
-data Action = Send String | Identify String | StartHeartbeat Int | Emit String Json | Reconnect Bool Int | Stop Int String
+data Action
+  = Send String
+  | Identify String
+  | StartHeartbeat Int
+  | Emit String Json
+  | Reconnect Bool Int
+  | Stop Int String
 
 use Input.*
 use Action.*

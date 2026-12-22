@@ -59,7 +59,13 @@ instance PartialEq User where
 @pub
 userOf : Json -> User
 userOf v =
-  User { id = str "id" v, username = str "username" v, globalName = str "global_name" v, bot = bool "bot" v, raw = v }
+  User {
+    id = str "id" v,
+    username = str "username" v,
+    globalName = str "global_name" v,
+    bot = bool "bot" v,
+    raw = v
+  }
 
 -- How a user is mentioned in a message: `<@id>`.
 @pub
@@ -77,7 +83,18 @@ displayName u = if User.globalName u == "" then User.username u else User.global
 --
 --   withField "Uptime" "3 days" True (withColor 5763719 (withDescription "All good" (withTitle "Status" embed)))
 @pub
-record Embed = { title : String, description : String, url : String, color : Int, fields : Vector EmbedField, footer : String, image : String, thumbnail : String, author : String, timestamp : String }
+record Embed = {
+  title : String,
+  description : String,
+  url : String,
+  color : Int,
+  fields : Vector EmbedField,
+  footer : String,
+  image : String,
+  thumbnail : String,
+  author : String,
+  timestamp : String
+}
 
 @pub
 record EmbedField = { name : String, value : String, inline : Bool }
@@ -116,7 +133,18 @@ instance PartialEq Embed where
 @pub
 embed : Embed
 embed =
-  Embed { title = "", description = "", url = "", color = 0 - 1, fields = V.empty, footer = "", image = "", thumbnail = "", author = "", timestamp = "" }
+  Embed {
+    title = "",
+    description = "",
+    url = "",
+    color = 0 - 1,
+    fields = V.empty,
+    footer = "",
+    image = "",
+    thumbnail = "",
+    author = "",
+    timestamp = ""
+  }
 
 -- `e` with each field as `f` makes it from the old: the one way to change
 -- an embed, its fields' names being shared with other records here.
@@ -134,7 +162,18 @@ rebuild
   -> String
   -> Embed
 rebuild e title description url color fields footer image thumbnail author timestamp =
-  Embed { title = title, description = description, url = url, color = color, fields = fields, footer = footer, image = image, thumbnail = thumbnail, author = author, timestamp = timestamp }
+  Embed {
+    title = title,
+    description = description,
+    url = url,
+    color = color,
+    fields = fields,
+    footer = footer,
+    image = image,
+    thumbnail = thumbnail,
+    author = author,
+    timestamp = timestamp
+  }
 
 @pub
 withTitle : String -> Embed -> Embed
@@ -233,14 +272,25 @@ embedOf v =
     thumbnail = str "url" (obj "thumbnail" v),
     author = str "name" (obj "author" v),
     timestamp = str "timestamp" v
-    }
+  }
 
 -- --- messages ----------------------------------------------------------------
 
 -- `mentions` are the users it mentions; `replyTo` the message it replies to,
 -- where it does; `guildId` is `Nothing` in a direct message.
 @pub
-record Message = { id : Id, channelId : Id, guildId : Maybe Id, author : User, content : String, embeds : Vector Embed, mentions : Vector User, replyTo : Maybe Id, timestamp : String, raw : Json }
+record Message = {
+  id : Id,
+  channelId : Id,
+  guildId : Maybe Id,
+  author : User,
+  content : String,
+  embeds : Vector Embed,
+  mentions : Vector User,
+  replyTo : Maybe Id,
+  timestamp : String,
+  raw : Json
+}
 
 @pub
 debugMessage : Message -> String
@@ -272,7 +322,7 @@ messageOf v =
     replyTo = optStr "message_id" (obj "message_reference" v),
     timestamp = str "timestamp" v,
     raw = v
-    }
+  }
 
 -- What a bot sends: text, embeds, and how it goes. Build one with `text` or
 -- `embeds` and the `with…` functions:
@@ -285,7 +335,14 @@ messageOf v =
 -- echoes what it is sent should not be made to ping @everyone. `replyTo`:
 -- the message this replies to.
 @pub
-record Content = { text : String, embeds : Vector Embed, ephemeral : Bool, pings : Bool, replyTo : Maybe Id, tts : Bool }
+record Content = {
+  text : String,
+  embeds : Vector Embed,
+  ephemeral : Bool,
+  pings : Bool,
+  replyTo : Maybe Id,
+  tts : Bool
+}
 
 @pub
 debugContent : Content -> String
@@ -307,39 +364,88 @@ instance PartialEq Content where
 @pub
 text : String -> Content
 text t =
-  Content { text = t, embeds = V.empty, ephemeral = False, pings = False, replyTo = Nothing, tts = False }
+  Content {
+    text = t,
+    embeds = V.empty,
+    ephemeral = False,
+    pings = False,
+    replyTo = Nothing,
+    tts = False
+  }
 
 -- A message of embeds.
 @pub
 embeds : Vector Embed -> Content
 embeds es =
-  Content { text = "", embeds = es, ephemeral = False, pings = False, replyTo = Nothing, tts = False }
+  Content {
+    text = "",
+    embeds = es,
+    ephemeral = False,
+    pings = False,
+    replyTo = Nothing,
+    tts = False
+  }
 
 @pub
 withText : String -> Content -> Content
 withText t c =
-  Content { text = t, embeds = Content.embeds c, ephemeral = Content.ephemeral c, pings = Content.pings c, replyTo = Content.replyTo c, tts = Content.tts c }
+  Content {
+    text = t,
+    embeds = Content.embeds c,
+    ephemeral = Content.ephemeral c,
+    pings = Content.pings c,
+    replyTo = Content.replyTo c,
+    tts = Content.tts c
+  }
 
 @pub
 withEmbed : Embed -> Content -> Content
 withEmbed e c =
-  Content { text = Content.text c, embeds = V.pushBack (Content.embeds c) e, ephemeral = Content.ephemeral c, pings = Content.pings c, replyTo = Content.replyTo c, tts = Content.tts c }
+  Content {
+    text = Content.text c,
+    embeds = V.pushBack (Content.embeds c) e,
+    ephemeral = Content.ephemeral c,
+    pings = Content.pings c,
+    replyTo = Content.replyTo c,
+    tts = Content.tts c
+  }
 
 @pub
 ephemeral : Content -> Content
 ephemeral c =
-  Content { text = Content.text c, embeds = Content.embeds c, ephemeral = True, pings = Content.pings c, replyTo = Content.replyTo c, tts = Content.tts c }
+  Content {
+    text = Content.text c,
+    embeds = Content.embeds c,
+    ephemeral = True,
+    pings = Content.pings c,
+    replyTo = Content.replyTo c,
+    tts = Content.tts c
+  }
 
 -- Let the mentions in it ping who they name.
 @pub
 pinging : Content -> Content
 pinging c =
-  Content { text = Content.text c, embeds = Content.embeds c, ephemeral = Content.ephemeral c, pings = True, replyTo = Content.replyTo c, tts = Content.tts c }
+  Content {
+    text = Content.text c,
+    embeds = Content.embeds c,
+    ephemeral = Content.ephemeral c,
+    pings = True,
+    replyTo = Content.replyTo c,
+    tts = Content.tts c
+  }
 
 @pub
 replyingTo : Id -> Content -> Content
 replyingTo id c =
-  Content { text = Content.text c, embeds = Content.embeds c, ephemeral = Content.ephemeral c, pings = Content.pings c, replyTo = Just id, tts = Content.tts c }
+  Content {
+    text = Content.text c,
+    embeds = Content.embeds c,
+    ephemeral = Content.ephemeral c,
+    pings = Content.pings c,
+    replyTo = Just id,
+    tts = Content.tts c
+  }
 
 -- The flag that makes a message ephemeral.
 ephemeralFlag : Int
@@ -370,7 +476,14 @@ contentJson c =
 -- `kind` is Discord's channel type: 0 a text channel, 1 a DM, 2 voice, 4 a
 -- category, 5 announcements, 11 a thread, 15 a forum...
 @pub
-record Channel = { id : Id, kind : Int, guildId : Maybe Id, name : String, topic : String, raw : Json }
+record Channel = {
+  id : Id,
+  kind : Int,
+  guildId : Maybe Id,
+  name : String,
+  topic : String,
+  raw : Json
+}
 
 @pub
 debugChannel : Channel -> String
@@ -391,7 +504,14 @@ instance PartialEq Channel where
 @pub
 channelOf : Json -> Channel
 channelOf v =
-  Channel { id = str "id" v, kind = int "type" v, guildId = optStr "guild_id" v, name = str "name" v, topic = str "topic" v, raw = v }
+  Channel {
+    id = str "id" v,
+    kind = int "type" v,
+    guildId = optStr "guild_id" v,
+    name = str "name" v,
+    topic = str "topic" v,
+    raw = v
+  }
 
 -- `unavailable`: whether Discord says it cannot be reached just now.
 @pub
@@ -416,7 +536,13 @@ instance PartialEq Guild where
 @pub
 guildOf : Json -> Guild
 guildOf v =
-  Guild { id = str "id" v, name = str "name" v, ownerId = str "owner_id" v, unavailable = bool "unavailable" v, raw = v }
+  Guild {
+    id = str "id" v,
+    name = str "name" v,
+    ownerId = str "owner_id" v,
+    unavailable = bool "unavailable" v,
+    raw = v
+  }
 
 -- --- interactions ------------------------------------------------------------
 
@@ -474,7 +600,18 @@ interactionKind n =
 -- name, and `options` the options it was given, as Discord sent them:
 -- `Murmur.Command` reads them by the command's declaration.
 @pub
-record Interaction = { id : Id, applicationId : Id, kind : InteractionKind, token : Token, guildId : Maybe Id, channelId : Id, user : User, name : String, options : Vector Json, raw : Json }
+record Interaction = {
+  id : Id,
+  applicationId : Id,
+  kind : InteractionKind,
+  token : Token,
+  guildId : Maybe Id,
+  channelId : Id,
+  user : User,
+  name : String,
+  options : Vector Json,
+  raw : Json
+}
 
 @pub
 debugInteraction : Interaction -> String
@@ -515,7 +652,7 @@ interactionOf v =
     name = str "name" d,
     options = list "options" d,
     raw = without "token" v
-    }
+  }
 
 -- `v` without its field `key`.
 without : String -> Json -> Json

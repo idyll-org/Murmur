@@ -69,7 +69,14 @@ instance PartialEq Bucket where
 -- after a global 429. `windowStart`, `windowCount`: the second the global
 -- limit is being counted in, and the count.
 @pub
-record Limits = { routes : HashMap String String, buckets : HashMap String Bucket, globalUntil : Int, windowStart : Int, windowCount : Int, perSecond : Int }
+record Limits = {
+  routes : HashMap String String,
+  buckets : HashMap String Bucket,
+  globalUntil : Int,
+  windowStart : Int,
+  windowCount : Int,
+  perSecond : Int
+}
 
 debugLimits : Limits -> String
 debugLimits l =
@@ -103,7 +110,14 @@ debugKeyed kv = "(${debug (fst kv)}, ${debugBucket (snd kv)})"
 @pub
 fresh : Limits
 fresh =
-  Limits { routes = H.empty, buckets = H.empty, globalUntil = 0, windowStart = 0, windowCount = 0, perSecond = 50 }
+  Limits {
+    routes = H.empty,
+    buckets = H.empty,
+    globalUntil = 0,
+    windowStart = 0,
+    windowCount = 0,
+    perSecond = 50
+  }
 
 -- --- routes ------------------------------------------------------------------
 
