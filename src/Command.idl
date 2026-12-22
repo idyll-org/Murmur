@@ -28,7 +28,16 @@ use Murmur.Context (Context)
 -- What kind of value an option takes.
 @derive(Debug, PartialEq)
 @pub
-data OptionKind = Text | Integer | Boolean | User | Channel | Role | Mentionable | Number | Attachment
+data OptionKind
+  = Text
+  | Integer
+  | Boolean
+  | User
+  | Channel
+  | Role
+  | Mentionable
+  | Number
+  | Attachment
 
 -- Discord's number for a kind.
 @pub
@@ -48,7 +57,13 @@ kindCode k =
 -- An option of a command. `choices` are the values a user picks from, by
 -- the name shown, where there is a list.
 @pub
-record Opt = { name : String, description : String, kind : OptionKind, required : Bool, choices : Vector (String, Json) }
+record Opt = {
+  name : String,
+  description : String,
+  kind : OptionKind,
+  required : Bool,
+  choices : Vector (String, Json)
+}
 
 debugOpt : Opt -> String
 debugOpt o =
@@ -121,14 +136,14 @@ choice label value o = { o | choices = V.pushBack (Opt.choices o) (label, value)
 @pub
 data Value
   = Str String
-    | Int Int
-    | Num Float
-    | Flag Bool
-    | UserId Id
-    | ChannelId Id
-    | RoleId Id
-    | MentionableId Id
-    | AttachmentId Id
+  | Int Int
+  | Num Float
+  | Flag Bool
+  | UserId Id
+  | ChannelId Id
+  | RoleId Id
+  | MentionableId Id
+  | AttachmentId Id
 
 -- The options an interaction was given, by name.
 @pub
@@ -220,10 +235,12 @@ argsOf c i = V.concatMap (argOf i) (Command.options c)
 
 -- A slash command: what Discord shows, and what it does.
 @pub
-record Command = { name : String, description : String, options : Vector Opt, run : Context
--> Interaction
--> Args
--> () ! Eff }
+record Command = {
+  name : String,
+  description : String,
+  options : Vector Opt,
+  run : Context -> Interaction -> Args -> () ! Eff
+}
 
 -- A command of `name` -- lower case, up to 32 letters, digits, `-` and `_`
 -- -- described as `description`, that does `run` when used.
@@ -237,7 +254,12 @@ slash name description run =
 @pub
 withOption : Opt -> Command -> Command
 withOption o c =
-  Command { name = Command.name c, description = Command.description c, options = V.pushBack (Command.options c) o, run = Command.run c }
+  Command {
+    name = Command.name c,
+    description = Command.description c,
+    options = V.pushBack (Command.options c) o,
+    run = Command.run c
+  }
 
 -- A command as Discord registers it.
 @pub

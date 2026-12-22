@@ -54,12 +54,12 @@ use Murmur.RateLimit (Limits)
 @pub
 data Error
   = Http Int Int String
-    | Unauthorized String
-    | RateLimited Int
-    | Transport String
-    | Malformed String
-    | Gateway Int String
-    | Refused String
+  | Unauthorized String
+  | RateLimited Int
+  | Transport String
+  | Malformed String
+  | Gateway Int String
+  | Refused String
 
 use Error.*
 
@@ -85,7 +85,14 @@ errorMessage e =
 -- milliseconds, a request waits for the rate limits in all: a wait that
 -- would go past it is `RateLimited` at once.
 @pub
-record Rest = { token : Token, base : String, agent : String, limits : TVar Limits, retries : Int, patience : Int }
+record Rest = {
+  token : Token,
+  base : String,
+  agent : String,
+  limits : TVar Limits,
+  retries : Int,
+  patience : Int
+}
 
 -- The version of the API this package is written against.
 @pub
@@ -113,7 +120,14 @@ rest t = restAt discordApi t
 @pub
 restAt : String -> Token -> Rest ! Eff
 restAt base t =
-  Rest { token = t, base = base, agent = userAgent, limits = Stm.newTVarIO RL.fresh, retries = 3, patience = RL.maxWait }
+  Rest {
+    token = t,
+    base = base,
+    agent = userAgent,
+    limits = Stm.newTVarIO RL.fresh,
+    retries = 3,
+    patience = RL.maxWait
+  }
 
 -- Milliseconds by the monotonic clock.
 clock : () -> Int ! Eff

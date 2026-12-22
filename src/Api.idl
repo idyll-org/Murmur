@@ -61,7 +61,13 @@ done r =
 -- suggests, how many sessions may still be started today, and in how many
 -- milliseconds the day's sessions are counted afresh (`resetAfter`).
 @pub
-record GatewayInfo = { url : String, shards : Int, sessionsLeft : Int, resetAfter : Int, maxConcurrency : Int }
+record GatewayInfo = {
+  url : String,
+  shards : Int,
+  sessionsLeft : Int,
+  resetAfter : Int,
+  maxConcurrency : Int
+}
 
 debugGatewayInfo : GatewayInfo -> String
 debugGatewayInfo g =
@@ -87,7 +93,13 @@ gatewayInfo ctx =
         then Err (Malformed "GET /gateway/bot gave no url")
         else let
           limit = obj "session_start_limit" j
-        in Ok (GatewayInfo { url = str "url" j, shards = int "shards" j, sessionsLeft = int "remaining" limit, resetAfter = int "reset_after" limit, maxConcurrency = int "max_concurrency" limit })
+        in Ok (GatewayInfo {
+          url = str "url" j,
+          shards = int "shards" j,
+          sessionsLeft = int "remaining" limit,
+          resetAfter = int "reset_after" limit,
+          maxConcurrency = int "max_concurrency" limit
+        })
 
 -- The id of the bot's own application.
 @pub

@@ -16,7 +16,14 @@ use Murmur.Model (Id, User, Message, Guild, Interaction, userOf, messageOf, guil
 -- (unavailable at first; each arrives as a `GuildCreate`). `shard` is
 -- `[shard, count]`, where the bot asked for shards.
 @pub
-record ReadyInfo = { user : User, applicationId : Id, sessionId : String, guilds : Vector Id, shard : Vector Int, raw : Json }
+record ReadyInfo = {
+  user : User,
+  applicationId : Id,
+  sessionId : String,
+  guilds : Vector Id,
+  shard : Vector Int,
+  raw : Json
+}
 
 debugReadyInfo : ReadyInfo -> String
 debugReadyInfo r =
@@ -41,15 +48,15 @@ instance PartialEq ReadyInfo where
 @pub
 data Event
   = Ready ReadyInfo
-    | Resumed
-    | MessageCreate Message
-    | MessageUpdate Message
-    | MessageDelete Id Id (Maybe Id)
-    | GuildCreate Guild
-    | GuildUpdate Guild
-    | GuildDelete Id
-    | InteractionCreate Interaction
-    | Other String Json
+  | Resumed
+  | MessageCreate Message
+  | MessageUpdate Message
+  | MessageDelete Id Id (Maybe Id)
+  | GuildCreate Guild
+  | GuildUpdate Guild
+  | GuildDelete Id
+  | InteractionCreate Interaction
+  | Other String Json
 
 use Event.*
 
@@ -124,7 +131,7 @@ readyOf d =
     guilds = V.map guildId (list "guilds" d),
     shard = V.concatMap shardPart (list "shard" d),
     raw = d
-    }
+  }
 
 -- The dispatch's name an event came as.
 @pub

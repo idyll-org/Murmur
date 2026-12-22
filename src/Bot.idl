@@ -118,9 +118,20 @@ sendsPerMinute = 100
 -- ask the API for it). `concurrency`: at most this many events' handlers at
 -- once.
 @pub
-record Bot = { token : Token, intents : Int, shard : Int, shards : Int, commands : Vector Command, register : Registration, handler : Context
--> Event
--> () ! Eff, skipCommanded : Bool, api : String, gateway : String, timing : Timing, concurrency : Int }
+record Bot = {
+  token : Token,
+  intents : Int,
+  shard : Int,
+  shards : Int,
+  commands : Vector Command,
+  register : Registration,
+  handler : Context -> Event -> () ! Eff,
+  skipCommanded : Bool,
+  api : String,
+  gateway : String,
+  timing : Timing,
+  concurrency : Int
+}
 
 nothing : Context -> Event -> () ! Eff
 nothing ctx e = ()
@@ -130,7 +141,20 @@ nothing ctx e = ()
 @pub
 bot : String -> Bot
 bot t =
-  Bot { token = Secret.token t, intents = 0, shard = 0, shards = 1, commands = V.empty, register = Registration.Nowhere, handler = nothing, skipCommanded = False, api = discordApi, gateway = "", timing = timing, concurrency = 16 }
+  Bot {
+    token = Secret.token t,
+    intents = 0,
+    shard = 0,
+    shards = 1,
+    commands = V.empty,
+    register = Registration.Nowhere,
+    handler = nothing,
+    skipCommanded = False,
+    api = discordApi,
+    gateway = "",
+    timing = timing,
+    concurrency = 16
+  }
 
 @pub
 withIntents : Vector Intent -> Bot -> Bot
@@ -198,17 +222,22 @@ withConcurrency n b = { b | concurrency = max 1 n }
 -- `interaction` sees an interaction none of the bot's commands ran, and
 -- `other` everything else.
 @pub
-record Handlers = { ready : Context -> ReadyInfo -> () ! Eff, message : Context
--> Message
--> () ! Eff, interaction : Context -> Model.Interaction -> () ! Eff, other : Context
--> Event
--> () ! Eff }
+record Handlers = {
+  ready : Context -> ReadyInfo -> () ! Eff,
+  message : Context -> Message -> () ! Eff,
+  interaction : Context -> Model.Interaction -> () ! Eff,
+  other : Context -> Event -> () ! Eff
+}
 
 @pub
 handlers : Handlers
 handlers =
-  Handlers { ready = \c r -> (), message = \c m -> (), interaction = \c i -> (), other = \c e ->
-    () }
+  Handlers {
+    ready = \c r -> (),
+    message = \c m -> (),
+    interaction = \c i -> (),
+    other = \c e -> ()
+  }
 
 handlerOf : Handlers -> Context -> Event -> () ! Eff
 handlerOf h ctx e =
@@ -229,12 +258,31 @@ handlerOf h ctx e =
 -- `sessionsLeft`: how many sessions Discord says are left today (-1 where it
 -- was not asked). `events`: where events go to be handled, and `queued` how
 -- many are waiting there.
-record Run = { bot : Bot, ctx : Context, url : String, named : Bool, registered : Bool, failures : Int, reachedAt : Int, lastIdentify : Int, sessionsLeft : Int, events : Channel (Maybe (Context, Event)), queued : TVar Int }
+record Run = {
+  bot : Bot,
+  ctx : Context,
+  url : String,
+  named : Bool,
+  registered : Bool,
+  failures : Int,
+  reachedAt : Int,
+  lastIdentify : Int,
+  sessionsLeft : Int,
+  events : Channel (Maybe (Context, Event)),
+  queued : TVar Int
+}
 
 -- One connection's own state: its heartbeat's thread, the count of beats it
 -- has made and the loop has seen, the sends of the current minute, and the
 -- time HELLO is to come by, or the connection is given up.
-record Beat = { task : Maybe (Task ()), ticks : TVar Int, seen : Int, minuteStart : Int, sent : Int, helloBy : Int }
+record Beat = {
+  task : Maybe (Task ()),
+  ticks : TVar Int,
+  seen : Int,
+  minuteStart : Int,
+  sent : Int,
+  helloBy : Int
+}
 
 -- What a connection ended in: connect again, with this session, resuming or
 -- not, after this long; or finish.
@@ -284,7 +332,19 @@ run b =
           s = G.session (Bot.token b) (Bot.intents b) (Bot.shard b) (Bot.shards b)
         in let
           start =
-            Run { bot = b, ctx = ctx, url = url, named = named, registered = False, failures = 0, reachedAt = 0 - 1, lastIdentify = 0 - identifyGap, sessionsLeft = left, events = events, queued = queued }
+            Run {
+              bot = b,
+              ctx = ctx,
+              url = url,
+              named = named,
+              registered = False,
+              failures = 0,
+              reachedAt = 0 - 1,
+              lastIdentify = 0 - identifyGap,
+              sessionsLeft = left,
+              events = events,
+              queued = queued
+            }
         in let
           result = connectLoop start s False 0
         in let finished = Thread.send events Nothing in result
@@ -362,7 +422,14 @@ connectLoop run s resuming wait =
             counted = { run | reachedAt = 0 - 1 }
           in let
             beat =
-              Beat { task = Nothing, ticks = Stm.newTVarIO 0, seen = 0, minuteStart = clock (), sent = 0, helloBy = clock () + Timing.helloTimeout (Bot.timing b) }
+              Beat {
+                task = Nothing,
+                ticks = Stm.newTVarIO 0,
+                seen = 0,
+                minuteStart = clock (),
+                sent = 0,
+                helloBy = clock () + Timing.helloTimeout (Bot.timing b)
+              }
           in case connection counted s ws beat of
             Again next s2 resume wait2 ->
               let

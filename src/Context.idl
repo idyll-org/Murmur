@@ -15,14 +15,24 @@ use Murmur.Model (Id)
 -- waiting to be sent, and whether the bot is to stop -- the gateway's loop
 -- reads both between messages.
 @pub
-record Context = { rest : Rest, applicationId : Id, outbox : TVar (Vector String), stopping : TVar Bool }
+record Context = {
+  rest : Rest,
+  applicationId : Id,
+  outbox : TVar (Vector String),
+  stopping : TVar Bool
+}
 
 -- The context of a bot that has no gateway: for calling the API alone, or
 -- in a test.
 @pub
 detached : Rest -> Id -> Context ! Eff
 detached r applicationId =
-  Context { rest = r, applicationId = applicationId, outbox = Stm.newTVarIO V.empty, stopping = Stm.newTVarIO False }
+  Context {
+    rest = r,
+    applicationId = applicationId,
+    outbox = Stm.newTVarIO V.empty,
+    stopping = Stm.newTVarIO False
+  }
 
 -- The client a context's requests go through.
 @pub
