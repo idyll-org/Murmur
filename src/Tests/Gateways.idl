@@ -68,7 +68,9 @@ textOf key j =
     Nothing -> "?"
 
 showBool : Bool -> String
-showBool b = if b then "True" else "False"
+showBool b
+  | b = "True"
+  | otherwise = "False"
 
 -- Identify, READY, a message, a heartbeat acknowledged, RECONNECT; then a
 -- RESUME, RESUMED and an INVALID_SESSION that cannot be resumed; then a new
@@ -309,10 +311,10 @@ commands l url seen =
           in let got = awaitSeen seen 4 in let e = closeWith ws 4004 "done" in got
 
 answers : Int -> Request -> Http.Response
-answers n req =
-  if S.endsWith "/callback" req.path
-    then Http.text 204 ""
-    else json 200 (if req.method == "PUT"
+answers n req
+  | S.endsWith "/callback" req.path = Http.text 204 ""
+  | otherwise =
+    json 200 (if req.method == "PUT"
       then "[]"
       else "{\"id\":\"9\",\"channel_id\":\"400\",\"content\":\"x\"}")
 
@@ -386,7 +388,9 @@ presence l url =
                   strs ("presence ${textOf "status" (dataOf status)}" :: closeOf last :: Nil)
 
 onStop : Context -> Message -> () ! Eff
-onStop ctx m = if m.content == "stop" then stop ctx else ()
+onStop ctx m
+  | m.content == "stop" = stop ctx
+  | otherwise = ()
 
 @test
 aHandlerTalksBackAndStopsTheBot : () -> () ! Eff

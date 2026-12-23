@@ -226,8 +226,9 @@ queryChar c = charCode c > 32 and charCode c < 127
 
 -- An `X-Audit-Log-Reason` header with its value percent-encoded.
 encodeReason : (String, String) -> (String, String)
-encodeReason h =
-  if S.toLower (fst h) == "x-audit-log-reason" then (fst h, percentEncode (snd h)) else h
+encodeReason h
+  | S.toLower (fst h) == "x-audit-log-reason" = (fst h, percentEncode (snd h))
+  | otherwise = h
 
 -- Every byte but the unreserved ones (RFC 3986) as `%XX`.
 @pub
@@ -239,11 +240,11 @@ percentEncode s =
     escapeByte (toInt (arrayGetOr (toUInt8 0) b i))) (V.range 0 (arrayLen b))))
 
 escapeByte : Int -> String
-escapeByte c =
-  if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57)
-    or c == 45 or c == 46 or c == 95 or c == 126
-    then bytesToString (bytesPush bytesEmpty c)
-    else "%" ++ S.toUpper (bytesToHex (bytesPush bytesEmpty c))
+escapeByte c
+  | (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57)
+    or c == 45 or c == 46 or c == 95 or c == 126 =
+    bytesToString (bytesPush bytesEmpty c)
+  | otherwise = "%" ++ S.toUpper (bytesToHex (bytesPush bytesEmpty c))
 
 @terminating
 attempt

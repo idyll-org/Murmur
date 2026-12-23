@@ -253,9 +253,9 @@ step s input =
     Got p -> got s p
 
 got : Session -> Payload -> (Session, Vector Action)
-got s p =
-  if p.op == helloOp
-    then (let
+got s p
+  | p.op == helloOp =
+    let
       interval = int "heartbeat_interval" p.d
     in -- A HELLO with no interval, or none above 0, is not one: heartbeats
     -- every 0 ms would be a loop. Connect again, to try another.
@@ -265,30 +265,27 @@ got s p =
         hello = { s | interval = interval, acked = True }
       in (hello, V.fromList (StartHeartbeat interval :: (if canResume hello
         then Send (resume hello)
-        else Identify (identify hello)) :: Nil)))
-    else if p.op == heartbeatAckOp
-      then ({ s | acked = True }, V.empty)
-      else if p.op == heartbeatOp
-        then (s, one (Send (heartbeat s)))
-        else if p.op == reconnectOp
-          then (s, one (Reconnect True 0))
-          else if p.op == invalidSessionOp
-            then (if M.withDefault False (J.asBool p.d)
-              then (s, one (Reconnect True 0))
-              else (forget s, one (Reconnect False invalidSessionWait)))
-            else if p.op == dispatchOp
-              then (let
-                s1 =
-                  case p.s of
-                    Just n -> { s | seq = Just n }
-                    Nothing -> s
-              in let
-                s2 =
-                  if p.t == "READY"
-                    then { s1 | sessionId = str "session_id" p.d, resumeUrl = str "resume_gateway_url" p.d }
-                    else s1
-              in (s2, one (Emit p.t p.d)))
-              else (s, V.empty)
+        else Identify (identify hello)) :: Nil))
+  | p.op == heartbeatAckOp = ({ s | acked = True }, V.empty)
+  | p.op == heartbeatOp = (s, one (Send (heartbeat s)))
+  | p.op == reconnectOp = (s, one (Reconnect True 0))
+  | p.op == invalidSessionOp =
+    if M.withDefault False (J.asBool p.d)
+      then (s, one (Reconnect True 0))
+      else (forget s, one (Reconnect False invalidSessionWait))
+  | p.op == dispatchOp =
+    let
+      s1 =
+        case p.s of
+          Just n -> { s | seq = Just n }
+          Nothing -> s
+    in let
+      s2 =
+        if p.t == "READY"
+          then { s1 | sessionId = str "session_id" p.d, resumeUrl = str "resume_gateway_url" p.d }
+          else s1
+    in (s2, one (Emit p.t p.d))
+  | otherwise = (s, V.empty)
 
 -- What a close code means: give up, start a new session, or resume.
 @derive(Debug, PartialEq)
@@ -298,10 +295,10 @@ data CloseMeaning = Fatal | Fresh | Resumable
 -- Discord's close codes, as its documentation has them.
 @pub
 closeMeaning : Int -> CloseMeaning
-closeMeaning code =
-  if code == 4004 or (code >= 4010 and code <= 4014)
-    then CloseMeaning.Fatal
-    else if code == 4007 or code == 4009 then CloseMeaning.Fresh else CloseMeaning.Resumable
+closeMeaning code
+  | code == 4004 or (code >= 4010 and code <= 4014) = CloseMeaning.Fatal
+  | code == 4007 or code == 4009 = CloseMeaning.Fresh
+  | otherwise = CloseMeaning.Resumable
 
 -- Why a close code ended a bot, in words.
 @pub
