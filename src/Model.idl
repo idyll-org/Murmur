@@ -75,7 +75,9 @@ mention u = "<@${User.id u}>"
 -- The name to call a user by: the global name if there is one.
 @pub
 displayName : User -> String
-displayName u = if User.globalName u == "" then User.username u else User.globalName u
+displayName u
+  | User.globalName u == "" = User.username u
+  | otherwise = User.globalName u
 
 -- --- embeds ------------------------------------------------------------------
 
@@ -229,8 +231,9 @@ withTimestamp x e =
   rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (Embed.fields e) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) x
 
 named : String -> String -> Maybe Json
-named key value =
-  if value == "" then Nothing else Just (J.jObject (V.singleton (key, J.jString value)))
+named key value
+  | value == "" = Nothing
+  | otherwise = Just (J.jObject (V.singleton (key, J.jString value)))
 
 fieldJson : EmbedField -> Json
 fieldJson f =

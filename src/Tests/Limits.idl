@@ -131,7 +131,9 @@ aGlobal429 u =
 
 @terminating
 fill : Limits -> Int -> Limits
-fill l n = if n == 0 then l else fill (after (acquire l "GET /x" "" 5000)) (n - 1)
+fill l n
+  | n == 0 = l
+  | otherwise = fill (after (acquire l "GET /x" "" 5000)) (n - 1)
 
 @test
 theGlobalLimitIsFiftyASecond : () -> () ! Eff

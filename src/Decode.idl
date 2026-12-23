@@ -51,7 +51,9 @@ millis key v =
     Nothing -> 0
 
 isNaN : Float -> Bool
-isNaN x = if x == x then False else True
+isNaN x
+  | x == x = False
+  | otherwise = True
 
 -- The boolean at `key`, or `False`.
 @pub
@@ -94,7 +96,9 @@ present ((k, Nothing) :: rest) = present rest
 -- A string field, left out where it is empty.
 @pub
 nonEmpty : String -> Maybe Json
-nonEmpty s = if s == "" then Nothing else Just (J.jString s)
+nonEmpty s
+  | s == "" = Nothing
+  | otherwise = Just (J.jString s)
 
 @pub
 string : String -> Maybe Json

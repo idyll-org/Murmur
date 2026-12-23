@@ -376,7 +376,9 @@ trusted url =
 -- there.
 @pub
 backoff : Int -> Int -> Int
-backoff failures cap = if failures <= 0 then 0 else min cap (1000 * shl 1 (min (failures - 1) 16))
+backoff failures cap
+  | failures <= 0 = 0
+  | otherwise = min cap (1000 * shl 1 (min (failures - 1) 16))
 
 -- Connect, after `wait` and the backoff the failures so far call for.
 @terminating
@@ -447,10 +449,10 @@ steady run = Run.reachedAt run >= 0 and clock () - Run.reachedAt run >= steadyAf
 -- seen. `Nothing` if the bot was stopped meanwhile.
 @terminating
 sessionsAgain : Run -> Maybe Run ! Eff
-sessionsAgain run =
-  if stopped (Run.ctx run)
-    then Nothing
-    else case gatewayInfo (Run.ctx run) of
+sessionsAgain run
+  | stopped (Run.ctx run) = Nothing
+  | otherwise =
+    case gatewayInfo (Run.ctx run) of
       Ok g ->
         let
           left = A.GatewayInfo.sessionsLeft g

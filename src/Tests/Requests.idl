@@ -61,16 +61,14 @@ aMessageIsSent u =
     _ -> failWith "expected a message and a request"
 
 typedErrors : Int -> Request -> Response
-typedErrors n req =
-  if req.path == "/channels/404"
-    then json 404 "{\"message\":\"Unknown Channel\",\"code\":10003}"
-    else if req.path == "/channels/403"
-      then json 403 "{\"message\":\"Missing Permissions\",\"code\":50013}"
-      else if req.path == "/channels/400"
-        then json 400 "{\"message\":\"Invalid Form Body\",\"code\":50035,\"errors\":{\"content\":{\"_errors\":[{\"code\":\"BASE_TYPE_MAX_LENGTH\"}]}}}"
-        else if req.path == "/channels/401"
-          then json 401 "{\"message\":\"401: Unauthorized\",\"code\":0}"
-          else if req.path == "/channels/777" then json 200 "not json" else json 500 ""
+typedErrors n req
+  | req.path == "/channels/404" = json 404 "{\"message\":\"Unknown Channel\",\"code\":10003}"
+  | req.path == "/channels/403" = json 403 "{\"message\":\"Missing Permissions\",\"code\":50013}"
+  | req.path == "/channels/400" =
+    json 400 "{\"message\":\"Invalid Form Body\",\"code\":50035,\"errors\":{\"content\":{\"_errors\":[{\"code\":\"BASE_TYPE_MAX_LENGTH\"}]}}}"
+  | req.path == "/channels/401" = json 401 "{\"message\":\"401: Unauthorized\",\"code\":0}"
+  | req.path == "/channels/777" = json 200 "not json"
+  | otherwise = json 500 ""
 
 errorOf : {a : Type} -> Result Error a -> Maybe Error
 errorOf res =
@@ -206,10 +204,9 @@ interaction =
   interactionOf (obj (("id", J.jString "555") :: ("application_id", J.jString "777") :: ("type", J.jInt 2) :: ("token", J.jString "itoken-abc") :: ("channel_id", J.jString "1") :: Nil))
 
 callbacks : Int -> Request -> Response
-callbacks n req =
-  if req.method == "POST" and S.contains "/callback" req.path
-    then Http.text 204 ""
-    else json 200 sentMessage
+callbacks n req
+  | req.method == "POST" and S.contains "/callback" req.path = Http.text 204 ""
+  | otherwise = json 200 sentMessage
 
 line : Request -> String
 line q = "${q.method} ${q.path}"

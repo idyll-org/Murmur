@@ -42,7 +42,10 @@ maxWait = 60000
 -- `ms` within 0 and `maxWait`.
 @pub
 clampWait : Int -> Int
-clampWait ms = if ms < 0 then 0 else if ms > maxWait then maxWait else ms
+clampWait ms
+  | ms < 0 = 0
+  | ms > maxWait = maxWait
+  | otherwise = ms
 
 -- What is known of one bucket: how many requests are left in it, when (in
 -- milliseconds, by the caller's clock) it fills again, how many it holds,
@@ -164,10 +167,10 @@ majorOf path = majorFrom (V.fromList (S.split "/" (pathOnly path))) 0
 
 @terminating
 majorFrom : Vector String -> Int -> String
-majorFrom segs i =
-  if i + 1 >= V.len segs
-    then ""
-    else let
+majorFrom segs i
+  | i + 1 >= V.len segs = ""
+  | otherwise =
+    let
       s = V.getOr "" segs i
     in let
       id = V.getOr "" segs (i + 1)
@@ -226,10 +229,10 @@ acquire l0 route major now =
 -- A bucket past its reset: as full as it holds, less this request, until
 -- the next response says more exactly.
 refill : Limits -> String -> Bucket -> Int -> (Int, Limits)
-refill l key b now =
-  if b.limit > 0
-    then (0, { l | buckets = H.insert key { b | remaining = b.limit - 1, resetAt = now + max 1 b.span } l.buckets })
-    else (0, l)
+refill l key b now
+  | b.limit > 0 =
+    (0, { l | buckets = H.insert key { b | remaining = b.limit - 1, resetAt = now + max 1 b.span } l.buckets })
+  | otherwise = (0, l)
 
 -- --- after a response --------------------------------------------------------
 
@@ -330,7 +333,6 @@ told l key limit headers now =
 -- Buckets that have reset, forgotten once there are many: one per channel
 -- and per interaction would otherwise be kept for ever.
 prune : Limits -> Int -> Limits
-prune l now =
-  if H.size l.buckets < 256
-    then l
-    else { l | buckets = H.filter (\k b -> b.resetAt > now) l.buckets }
+prune l now
+  | H.size l.buckets < 256 = l
+  | otherwise = { l | buckets = H.filter (\k b -> b.resetAt > now) l.buckets }
