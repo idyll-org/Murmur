@@ -156,9 +156,8 @@ callWith r method path body extra =
   case checkRequest method path extra of
     Just why -> Err (Refused (redact r.token why))
     Nothing ->
-      let
-        headers = V.map encodeReason extra
-        deadline = clock () + r.patience
+      let headers = V.map encodeReason extra
+          deadline = clock () + r.patience
       in attempt r method path body headers (RL.routeOf method path) (RL.majorOf path) 0 deadline
 
 isUpper : Char -> Bool
@@ -187,9 +186,8 @@ checkHeader found h =
   case found of
     Just why -> Just why
     Nothing ->
-      let
-        n = fst h
-        v = snd h
+      let n = fst h
+          v = snd h
       in if n == "" or not (L.all tokenChar (S.chars n))
         then Just "the header name `${n}`"
         else if L.any (\x -> x == S.toLower n) reserved
@@ -228,8 +226,7 @@ encodeReason h
 @pub
 percentEncode : String -> String
 percentEncode s =
-  let
-    b = stringToBytes s
+  let b = stringToBytes s
   in S.concatAll (V.toList (V.map (\i ->
     escapeByte (toInt (arrayGetOr (toUInt8 0) b i))) (V.range 0 (arrayLen b))))
 
@@ -253,10 +250,9 @@ attempt
   -> Int
   -> Result Error Json ! Eff
 attempt r method path body extra route major tries deadline =
-  let
-    now = clock ()
-    limits = r.limits
-    wait = Stm.atomically (\u -> takeTurn limits route major now)
+  let now = clock ()
+      limits = r.limits
+      wait = Stm.atomically (\u -> takeTurn limits route major now)
   in if wait > 0
     then (if now + wait > deadline
       then Err (RateLimited wait)
@@ -264,22 +260,21 @@ attempt r method path body extra route major tries deadline =
     else case exchange r method path body extra of
       Err why -> Err (Transport (redact r.token why))
       Ok resp ->
-        let
-          text = Http.bodyText resp
-          parsed = if S.trim text == "" then Ok (J.jNull ()) else J.parse text
-          json =
-            case parsed of
-              Ok j -> j
-              Err _ -> J.jNull ()
-          status = resp.status
-          headers = Http.responseHeaders resp
-          retryAfter = if status == 429 then millis "retry_after" json else 0
-          global = status == 429 and bool "global" json
-          later = clock ()
-          u =
-            Stm.atomically (\v ->
-              Stm.modifyTVar limits (\l ->
-                RL.observe l route major status headers retryAfter global later))
+        let text = Http.bodyText resp
+            parsed = if S.trim text == "" then Ok (J.jNull ()) else J.parse text
+            json =
+              case parsed of
+                Ok j -> j
+                Err _ -> J.jNull ()
+            status = resp.status
+            headers = Http.responseHeaders resp
+            retryAfter = if status == 429 then millis "retry_after" json else 0
+            global = status == 429 and bool "global" json
+            later = clock ()
+            u =
+              Stm.atomically (\v ->
+                Stm.modifyTVar limits (\l ->
+                  RL.observe l route major status headers retryAfter global later))
         in if status == 429
           then (if tries < r.retries
             then attempt r method path body extra route major (tries + 1) deadline
@@ -294,23 +289,21 @@ attempt r method path body extra route major tries deadline =
 -- to wait before asking again.
 takeTurn : TVar Limits -> String -> String -> Int -> Int ! Stm
 takeTurn limits route major now =
-  let
-    got = RL.acquire (Stm.readTVar limits) route major now
-    w = Stm.writeTVar limits (snd got)
+  let got = RL.acquire (Stm.readTVar limits) route major now
+      w = Stm.writeTVar limits (snd got)
   in fst got
 
 -- An error status, as an error.
 failure : Rest -> Int -> Json -> String -> Error
 failure r status json text =
-  let
-    message = if str "message" json != "" then str "message" json else text
-    details =
-      case field "errors" json of
-        Just e -> " ${J.render e}"
-        Nothing -> ""
-    -- Redacted whole, then cut short: cut first, a token across the cut
-    -- would be half shown.
-    said = S.take (redact r.token (message ++ details)) 400
+  let message = if str "message" json != "" then str "message" json else text
+      details =
+        case field "errors" json of
+          Just e -> " ${J.render e}"
+          Nothing -> ""
+      -- Redacted whole, then cut short: cut first, a token across the cut
+      -- would be half shown.
+      said = S.take (redact r.token (message ++ details)) 400
   in if status == 401 then Unauthorized said else Http status (int "code" json) said
 
 -- --- the wire ----------------------------------------------------------------
@@ -330,45 +323,43 @@ exchange r method path body extra =
       case Net.connect (urlHost u) (urlPort u) of
         Err why -> Err why
         Ok plain ->
-          let
-            t0 = Net.setTimeout plain 30000
+          let t0 = Net.setTimeout plain 30000
           in case (if urlScheme u == "https" then Tls.connect plain (urlHost u) else Ok plain) of
             Err why -> let c = Net.close plain in Err why
             Ok s ->
-              let
-                t = Net.setTimeout s 30000
-                payload =
-                  case body of
-                    Just j -> stringToBytes (J.render j)
-                    Nothing -> bytesEmpty
-                host =
-                  if urlPort u == 80 or urlPort u == 443
-                    then urlHost u
-                    else "${urlHost u}:${urlPort u}"
-                typed =
-                  case body of
-                    Just _ -> V.singleton ("Content-Type", "application/json")
-                    Nothing -> V.empty
-                sized =
-                  if arrayLen payload > 0 or method == "POST" or method == "PUT" or method == "PATCH"
-                    then V.singleton ("Content-Length", showInt (arrayLen payload))
-                    else V.empty
-                auth =
-                  if needsAuth path
-                    then V.singleton ("Authorization", "Bot ${reveal r.token}")
-                    else V.empty
-                headers =
-                  V.concat (V.fromList (V.fromList (("Host", host) :: ("User-Agent", r.agent) :: ("Connection", "close") :: Nil) :: auth :: typed :: sized :: extra :: Nil))
-                head = "${method} ${urlTarget u} HTTP/1.1\r\n${lines headers}\r\n"
-                sent =
-                  case Net.writeText s head of
-                    Err why -> Err why
-                    Ok _ -> if arrayLen payload == 0 then Ok () else Net.write s payload
-                got =
-                  case sent of
-                    Err why -> Err why
-                    Ok _ -> Http.readResponse s
-                c = Net.close s
+              let t = Net.setTimeout s 30000
+                  payload =
+                    case body of
+                      Just j -> stringToBytes (J.render j)
+                      Nothing -> bytesEmpty
+                  host =
+                    if urlPort u == 80 or urlPort u == 443
+                      then urlHost u
+                      else "${urlHost u}:${urlPort u}"
+                  typed =
+                    case body of
+                      Just _ -> V.singleton ("Content-Type", "application/json")
+                      Nothing -> V.empty
+                  sized =
+                    if arrayLen payload > 0 or method == "POST" or method == "PUT" or method == "PATCH"
+                      then V.singleton ("Content-Length", showInt (arrayLen payload))
+                      else V.empty
+                  auth =
+                    if needsAuth path
+                      then V.singleton ("Authorization", "Bot ${reveal r.token}")
+                      else V.empty
+                  headers =
+                    V.concat (V.fromList (V.fromList (("Host", host) :: ("User-Agent", r.agent) :: ("Connection", "close") :: Nil) :: auth :: typed :: sized :: extra :: Nil))
+                  head = "${method} ${urlTarget u} HTTP/1.1\r\n${lines headers}\r\n"
+                  sent =
+                    case Net.writeText s head of
+                      Err why -> Err why
+                      Ok _ -> if arrayLen payload == 0 then Ok () else Net.write s payload
+                  got =
+                    case sent of
+                      Err why -> Err why
+                      Ok _ -> Http.readResponse s
+                  c = Net.close s
               in got
 
 -- Whether a path is the bot's to authorise. An interaction's callback and a
@@ -377,8 +368,7 @@ exchange r method path body extra =
 @pub
 needsAuth : String -> Bool
 needsAuth path =
-  let
-    segs = V.fromList (S.split "/" path)
+  let segs = V.fromList (S.split "/" path)
   in not (V.getOr "" segs 1 == "interactions") and not (V.getOr "" segs 1 == "webhooks" and V.len segs >= 4)
 
 headerLine : (String, String) -> String

@@ -25,13 +25,12 @@ echo =
 
 say : Context -> Interaction -> Maybe String -> () ! Eff
 say ctx i what =
-  let
-    d = defer ctx i False
-    words =
-      case what of
-        Just w -> w
-        Nothing -> "nothing"
-    f = followUp ctx i (text "you said: ${words}")
+  let d = defer ctx i False
+      words =
+        case what of
+          Just w -> w
+          Nothing -> "nothing"
+      f = followUp ctx i (text "you said: ${words}")
   in ()
 
 onMessage : Context -> Message -> () ! Eff
@@ -47,13 +46,12 @@ main u =
   case getEnv "DISCORD_TOKEN" of
     Nothing -> putStrLn "set DISCORD_TOKEN to the bot's token"
     Just t ->
-      let
-        b =
-          withHandlers { handlers | ready = onReady, message = onMessage } (withCommands (V.fromList (ping :: echo :: Nil)) (withIntents (V.fromList (Guilds :: GuildMessages :: MessageContent :: Nil)) (bot t)))
-        registered =
-          case getEnv "DISCORD_GUILD" of
-            Just g -> registerIn g b
-            Nothing -> registerGlobally b
+      let b =
+            withHandlers { handlers | ready = onReady, message = onMessage } (withCommands (V.fromList (ping :: echo :: Nil)) (withIntents (V.fromList (Guilds :: GuildMessages :: MessageContent :: Nil)) (bot t)))
+          registered =
+            case getEnv "DISCORD_GUILD" of
+              Just g -> registerIn g b
+              Nothing -> registerGlobally b
       in case run registered of
         Ok _ -> putStrLn "stopped"
         Err e -> putStrLn (errorMessage e)

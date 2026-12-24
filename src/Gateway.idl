@@ -255,17 +255,15 @@ step s input =
 got : Session -> Payload -> (Session, Vector Action)
 got s p
   | p.op == helloOp =
-    let
-      interval = int "heartbeat_interval" p.d
+    let interval = int "heartbeat_interval" p.d
     in -- A HELLO with no interval, or none above 0, is not one: heartbeats
     -- every 0 ms would be a loop. Connect again, to try another.
     if interval <= 0
       then (s, one (Reconnect (canResume s) 0))
-      else let
-        hello = { s | interval = interval, acked = True }
-      in (hello, V.fromList (StartHeartbeat interval :: (if canResume hello
-        then Send (resume hello)
-        else Identify (identify hello)) :: Nil))
+      else let hello = { s | interval = interval, acked = True }
+           in (hello, V.fromList (StartHeartbeat interval :: (if canResume hello
+             then Send (resume hello)
+             else Identify (identify hello)) :: Nil))
   | p.op == heartbeatAckOp = ({ s | acked = True }, V.empty)
   | p.op == heartbeatOp = (s, one (Send (heartbeat s)))
   | p.op == reconnectOp = (s, one (Reconnect True 0))
@@ -274,15 +272,14 @@ got s p
       then (s, one (Reconnect True 0))
       else (forget s, one (Reconnect False invalidSessionWait))
   | p.op == dispatchOp =
-    let
-      s1 =
-        case p.s of
-          Just n -> { s | seq = Just n }
-          Nothing -> s
-      s2 =
-        if p.t == "READY"
-          then { s1 | sessionId = str "session_id" p.d, resumeUrl = str "resume_gateway_url" p.d }
-          else s1
+    let s1 =
+          case p.s of
+            Just n -> { s | seq = Just n }
+            Nothing -> s
+        s2 =
+          if p.t == "READY"
+            then { s1 | sessionId = str "session_id" p.d, resumeUrl = str "resume_gateway_url" p.d }
+            else s1
     in (s2, one (Emit p.t p.d))
   | otherwise = (s, V.empty)
 
@@ -332,8 +329,7 @@ rateLimitedWait = 10000
 @pub
 connectUrl : Session -> String -> Bool -> String
 connectUrl s gateway resuming =
-  let
-    base = if resuming and s.resumeUrl != "" then s.resumeUrl else gateway
+  let base = if resuming and s.resumeUrl != "" then s.resumeUrl else gateway
   in if S.endsWith "/" base then "${base}?v=10&encoding=json" else "${base}/?v=10&encoding=json"
 
 -- The first heartbeat's delay: `jitter` (from 0 up to 1) of an interval.
