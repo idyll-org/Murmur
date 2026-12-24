@@ -42,12 +42,11 @@ int key v = M.withDefault 0 (M.andThen J.asInt (field key v))
 millis : String -> Json -> Int
 millis key v =
   case M.andThen J.asFloat (field key v) of
-    Just x ->
-      if isNaN x
-        then 0
-        else if 60.0 < x or x == 60.0
-          then 60000
-          else if 0.0 < x then floor (x * 1000.0 + 0.999) else 0
+    Just x
+      | isNaN x -> 0
+      | 60.0 < x or x == 60.0 -> 60000
+      | 0.0 < x -> floor (x * 1000.0 + 0.999)
+      | otherwise -> 0
     Nothing -> 0
 
 isNaN : Float -> Bool
