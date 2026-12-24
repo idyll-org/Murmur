@@ -143,13 +143,13 @@ pathOnly path =
     Nothing -> path
 
 segment : Vector String -> Int -> String
-segment segs i =
-  let
+segment segs i
+  | twoBefore == "webhooks" or twoBefore == "interactions" = ":token"
+  | isId s = ":id"
+  | otherwise = s
+  where
     s = V.getOr "" segs i
     twoBefore = if i >= 2 then V.getOr "" segs (i - 2) else ""
-  in if twoBefore == "webhooks" or twoBefore == "interactions"
-    then ":token"
-    else if isId s then ":id" else s
 
 isDigit : Char -> Bool
 isDigit c = c >= '0' and c <= '9'
@@ -201,24 +201,23 @@ bucketKey l route major =
 -- again.
 @pub
 acquire : Limits -> String -> String -> Int -> (Int, Limits)
-acquire l0 route major now =
-  let
+acquire l0 route major now
+  | not free and now < l.globalUntil = (clampWait (l.globalUntil - now), l)
+  | not free and l.windowCount >= l.perSecond = (clampWait (l.windowStart + 1000 - now), l)
+  | otherwise =
+    let
+      counted = if free then l else { l | windowCount = l.windowCount + 1 }
+    in case H.lookup key l.buckets of
+      Just b
+        | now >= b.resetAt -> refill counted key b now
+        | b.remaining <= 0 -> (clampWait (b.resetAt - now), l)
+        | otherwise ->
+          (0, { counted | buckets = H.insert key { b | remaining = b.remaining - 1 } l.buckets })
+      Nothing -> (0, counted)
+  where
     free = exempt route
     l = if now >= l0.windowStart + 1000 then { l0 | windowStart = now, windowCount = 0 } else l0
     key = bucketKey l route major
-  in if not free and now < l.globalUntil
-    then (clampWait (l.globalUntil - now), l)
-    else if not free and l.windowCount >= l.perSecond
-      then (clampWait (l.windowStart + 1000 - now), l)
-      else let
-        counted = if free then l else { l | windowCount = l.windowCount + 1 }
-      in case H.lookup key l.buckets of
-        Just b
-          | now >= b.resetAt -> refill counted key b now
-          | b.remaining <= 0 -> (clampWait (b.resetAt - now), l)
-          | otherwise ->
-            (0, { counted | buckets = H.insert key { b | remaining = b.remaining - 1 } l.buckets })
-        Nothing -> (0, counted)
 
 -- A bucket past its reset: as full as it holds, less this request, until
 -- the next response says more exactly.
@@ -242,21 +241,21 @@ allDigits x = L.all isDigit (S.chars x)
 -- and never more than `maxWait`.
 @pub
 secondsText : String -> Maybe Int
-secondsText t =
-  let
+secondsText t
+  | s == "" or not (allDigits whole) or not (allDigits rest) or (whole == "" and rest == "") =
+    Nothing
+  | S.byteLength whole > 6 = Just maxWait
+  | otherwise =
+    let
+      w = M.withDefault 0 (S.toInt whole)
+      frac = M.withDefault 0 (S.toInt (S.take (rest ++ "000") 3))
+      up = if L.any (\c -> c != '0') (S.chars (S.drop rest 3)) then 1 else 0
+    in Just (clampWait (w * 1000 + frac + up))
+  where
     s = S.trim t
     cut = M.withDefault (S.byteLength s) (S.indexOf "." s)
     whole = S.take s cut
     rest = S.drop s (cut + 1)
-  in if s == "" or not (allDigits whole) or not (allDigits rest) or (whole == "" and rest == "")
-    then Nothing
-    else if S.byteLength whole > 6
-      then Just maxWait
-      else let
-        w = M.withDefault 0 (S.toInt whole)
-        frac = M.withDefault 0 (S.toInt (S.take (rest ++ "000") 3))
-        up = if L.any (\c -> c != '0') (S.chars (S.drop rest 3)) then 1 else 0
-      in Just (clampWait (w * 1000 + frac + up))
 
 intHeader : String -> Vector (String, String) -> Maybe Int
 intHeader name headers = M.andThen (\v -> S.toInt (S.trim v)) (header name headers)
