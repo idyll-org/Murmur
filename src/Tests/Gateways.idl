@@ -86,20 +86,15 @@ lifecycle l url =
         (ident, ws1) ->
           let
             d = dataOf ident
-          in let
             saw1 =
               "identify ${showBool (textOf "token" d == secret)} ${textOf "intents" d} ${textOf "shard" d}"
-          in let
             b = dispatchTo ws1 1 "READY" (readyData url)
-          in let
             c = dispatchTo ws1 2 "MESSAGE_CREATE" (messageData "hello")
           in case hearOp ws1 1 of
             (beat, ws2) ->
               let
                 saw2 = "heartbeat ${textOf "d" beat}"
-              in let
                 e = say ws2 11 (J.jNull ())
-              in let
                 f = say ws2 7 (J.jNull ())
               in case hearOp ws2 99 of
                 (end1, ws3) ->
@@ -110,16 +105,13 @@ lifecycle l url =
                     Ok w0 ->
                       let
                         target = requestTarget (Ws.requestOf w0)
-                      in let
                         g = hello w0 200
                       in case hearOp w0 6 of
                         (res, w1) ->
                           let
                             saw4 =
                               "resume ${textOf "session_id" (dataOf res)} ${textOf "seq" (dataOf res)}"
-                          in let
                             h = dispatchTo w1 3 "RESUMED" (obj Nil)
-                          in let
                             i = say w1 9 (J.jBool False)
                           in case hearOp w1 99 of
                             (end2, w2) ->
@@ -135,7 +127,6 @@ lifecycle l url =
                                     (again, v1) ->
                                       let
                                         k = dispatchTo v1 1 "READY" (readyData url)
-                                      in let
                                         m = closeWith v1 4004 "Authentication failed"
                                       in strs (saw1 :: saw2 :: saw3 :: target :: saw4 :: saw5 :: "op ${opOf again}" :: Nil)
 
@@ -190,22 +181,14 @@ aSessionsLife u =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         server = spawnEff (\v -> lifecycle l url)
-      in let
         result = within 20000 (\v -> run (testBot url events))
-      in let
         script = awaited V.empty server
-      in let
         seen = awaitEvents events 4 40
-      in let
         a =
           assertEq script (strs ("identify True 513 [0,1]" :: "heartbeat 2" :: "closed 4000" :: "/?v=10&encoding=json" :: "resume sess 2" :: "closed 4000" :: "op 2" :: Nil)) "what the gateway saw"
-      in let
         b = assertEq (gaveUpWith result) 4004 "run ended with the fatal close"
-      in let
         c = assertTrue (has "MESSAGE_CREATE hello" seen) "the message was handled"
-      in let
         d = assertTrue (has "RESUMED" seen) "and the resume"
       in assertEq (count "READY" seen) 2 "and both READYs"
 
@@ -231,13 +214,11 @@ zombie l url =
         (ident, ws1) ->
           let
             b = dispatchTo ws1 1 "READY" (readyData url)
-          in let
             c = say ws1 1 (J.jNull ())
           in case hear ws1 of
             (asked, ws2) ->
               let
                 saw1 = "asked, got op ${opOf asked}"
-              in let
                 saw2 = closeOf (ignoreUntilClosed ws2 40)
               in case nextConnection l of
                 Err why -> strs (saw1 :: saw2 :: "second connection: ${why}" :: Nil)
@@ -257,13 +238,9 @@ aZombieConnectionIsReplaced u =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         server = spawnEff (\v -> zombie l url)
-      in let
         result = within 20000 (\v -> run (testBot url events))
-      in let
         script = awaited V.empty server
-      in let
         a =
           assertEq script (strs ("asked, got op 1" :: "closed 4000" :: "op 6" :: Nil)) "heartbeat, zombie, resume"
       in assertEq (gaveUpWith result) 4004 "then the fatal close"
@@ -277,9 +254,9 @@ slowly : Context -> Interaction -> Vector (String, Murmur.Command.Value) -> () !
 slowly ctx i args =
   let
     d = defer ctx i False
-  in let
     what = M.withDefault "nothing" (argText "what" args)
-  in let f = followUp ctx i (text "${what} is done") in ()
+    f = followUp ctx i (text "${what} is done")
+  in ()
 
 slow : Command
 slow =
@@ -303,12 +280,12 @@ commands l url seen =
         (ident, ws) ->
           let
             b = dispatchTo ws 1 "READY" (readyData url)
-          in let
             c = dispatchTo ws 2 "INTERACTION_CREATE" (interactionData "201" "tok1" "ping" V.empty)
-          in let
             d =
               dispatchTo ws 3 "INTERACTION_CREATE" (interactionData "202" "tok2" "slow" (V.singleton (obj (("name", J.jString "what") :: ("type", J.jInt 3) :: ("value", J.jString "tea") :: Nil))))
-          in let got = awaitSeen seen 4 in let e = closeWith ws 4004 "done" in got
+            got = awaitSeen seen 4
+            e = closeWith ws 4004 "done"
+          in got
 
 answers : Int -> Request -> Http.Response
 answers n req
@@ -333,36 +310,23 @@ slashCommandsAreRegisteredAndAnswered u =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         seen = seenOf api
-      in let
         server = spawnEff (\v -> commands l url seen)
-      in let
         b =
           registerIn "300" (withCommands (V.fromList (ping :: slow :: Nil)) (withApi (baseOf api) (testBot url events)))
-      in let
         result = within 20000 (\v -> run b)
-      in let
         reqs = awaited V.empty server
-      in let
         x = shutdown api
-      in let
         lines = V.map lineOf reqs
-      in let
         a = assertEq (gaveUpWith result) 4004 "the run ended"
-      in let
         c =
           assertTrue (hasPrefix "PUT /applications/100/guilds/300/commands [{\"name\":\"ping\",\"description\":\"Replies with pong\",\"type\":1,\"options\":[]},{\"name\":\"slow\"" lines) "both commands registered in the guild, from their declarations"
-      in let
         d =
           assertTrue (hasPrefix "POST /interactions/201/tok1/callback {\"type\":4,\"data\":{\"content\":\"pong\"" lines) "ping answered"
-      in let
         e =
           assertTrue (hasPrefix "POST /interactions/202/tok2/callback {\"type\":5}" lines) "slow deferred"
-      in let
         f =
           assertTrue (hasPrefix "POST /webhooks/100/tok2 {\"content\":\"tea is done\"" lines) "then followed up, with its argument"
-      in let
         seenEvents = awaitEvents events 3 40
       in assertEq (count "INTERACTION_CREATE" seenEvents) 2 "the handler saw both interactions too"
 
@@ -399,17 +363,11 @@ aHandlerTalksBackAndStopsTheBot u =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         server = spawnEff (\v -> presence l url)
-      in let
         h = { handlers | ready = \ctx r -> setPresence ctx "idle" "chess", message = onStop }
-      in let
         b = withHandlers h (testBot url events)
-      in let
         result = within 20000 (\v -> run b)
-      in let
         script = awaited V.empty server
-      in let
         a =
           assertEq script (strs ("presence idle" :: "closed 1000" :: Nil)) "a presence, then a clean close"
       in assertEq (gaveUpWith result) 0 "and run answered Ok"
@@ -444,11 +402,8 @@ churned afterIdentify =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         until = nowMs () + 6000
-      in let
         server = spawnEff (\v -> churn l until afterIdentify 0)
-      in let
         result = within 40000 (\v -> run (testBot url events))
       in (awaited 0 server, gaveUpWith result)
 
@@ -498,13 +453,9 @@ aHelloWithoutAnIntervalIsRefused u =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         server = spawnEff (\v -> noInterval l)
-      in let
         result = within 20000 (\v -> run (testBot url events))
-      in let
         script = awaited V.empty server
-      in let
         a = assertEq script (strs ("closed 4000" :: "again" :: Nil)) "closed, not identified on"
       in assertEq (gaveUpWith result) 4004 "then the fatal close"
 
@@ -521,13 +472,13 @@ twoInteractions l url seen =
         (ident, after) ->
           let
             b = dispatchTo after 1 "READY" (readyData url)
-          in let
             c =
               dispatchTo after 2 "INTERACTION_CREATE" (interactionData "201" "tok1" "ping" V.empty)
-          in let
             d =
               dispatchTo after 3 "INTERACTION_CREATE" (interactionData "203" "tok3" "unknown" V.empty)
-          in let got = awaitSeen seen 1 in let w = sleep 300 in closeWith after 4004 "done"
+            got = awaitSeen seen 1
+            w = sleep 300
+          in closeWith after 4004 "done"
 
 @test
 aRecordsInteractionHandlerSeesOnlyWhatNoCommandRan : () -> () ! Eff
@@ -538,22 +489,14 @@ aRecordsInteractionHandlerSeesOnlyWhatNoCommandRan u =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         seen = seenOf api
-      in let
         server = spawnEff (\v -> twoInteractions l url seen)
-      in let
         h = { handlers | interaction = \ctx i -> note events "interaction ${Interaction.id i}" }
-      in let
         b =
           withHandlers h (withCommands (V.singleton ping) (withApi (baseOf api) (testBot url events)))
-      in let
         result = within 20000 (\v -> run b)
-      in let
         finished = Thread.await server
-      in let
         x = shutdown api
-      in let
         got = awaitEvents events 1 20
       in assertEq got (strs ("interaction 203" :: Nil)) "only the one no command ran"
 
@@ -573,12 +516,10 @@ shortLived l url until fresh n =
           (first, after) ->
             let
               op = opOf first
-            in let
               b =
                 if op == 2
                   then dispatchTo after 1 "READY" (readyData url)
                   else dispatchTo after 2 "RESUMED" (obj Nil)
-            in let
               c = closeWith after (if fresh then 4009 else 4000) "again"
             in shortLived l url until fresh (n + 1)
 
@@ -588,11 +529,8 @@ shortSessions fresh =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         until = nowMs () + 6000
-      in let
         server = spawnEff (\v -> shortLived l url until fresh 0)
-      in let
         result = within 40000 (\v -> run (testBot url events))
       in (awaited 0 server, gaveUpWith result)
 
@@ -636,15 +574,10 @@ aGatewayThatNeverSaysHello u =
     (l, url) ->
       let
         events = Stm.newTVarIO V.empty
-      in let
         server = spawnEff (\v -> noHello l)
-      in let
         b = withTiming { timing | poll = 50, jitter = 0, helloTimeout = 1000 } (testBot url events)
-      in let
         result = within 20000 (\v -> run b)
-      in let
         script = awaited V.empty server
-      in let
         a = assertEq script (strs ("closed 4000" :: "again" :: Nil)) "given up on, and another made"
       in assertEq (gaveUpWith result) 4004 "then the fatal close"
 
@@ -654,16 +587,10 @@ whichGatewaysAreTrusted : () -> () ! Eff
 whichGatewaysAreTrusted u =
   let
     a = assertTrue (trusted "wss://gateway.discord.gg") "Discord's"
-  in let
     b = assertTrue (trusted "wss://gateway-us-east1-b.discord.gg/?v=10") "a resume URL"
-  in let
     c = assertTrue (trusted "wss://GATEWAY.DISCORD.GG") "in capitals"
-  in let
     d = assertFalse (trusted "wss://discord.gg:evil.com:443") "a host with a colon in it"
-  in let
     e = assertFalse (trusted "wss://evil.com@gateway.discord.gg") "a user part"
-  in let
     f = assertFalse (trusted "ws://gateway.discord.gg") "not TLS"
-  in let
     g = assertFalse (trusted "wss://gateway.discord.gg:8443") "another port"
   in assertFalse (trusted "wss://gateway.discord.gg.evil.com") "a longer name"

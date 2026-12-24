@@ -71,7 +71,8 @@ sendGateway : Context -> Int -> Json -> () ! Eff
 sendGateway ctx op d =
   let
     text = J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil)))
-  in let q = ctx.outbox in Stm.atomically (\u -> Stm.modifyTVar q (\xs -> V.pushBack xs text))
+    q = ctx.outbox
+  in Stm.atomically (\u -> Stm.modifyTVar q (\xs -> V.pushBack xs text))
 
 -- Set the bot's presence: `status` is "online", "idle", "dnd" or
 -- "invisible", and `playing` what it is shown playing ("" for nothing).

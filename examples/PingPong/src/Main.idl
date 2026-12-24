@@ -27,12 +27,12 @@ say : Context -> Interaction -> Maybe String -> () ! Eff
 say ctx i what =
   let
     d = defer ctx i False
-  in let
     words =
       case what of
         Just w -> w
         Nothing -> "nothing"
-  in let f = followUp ctx i (text "you said: ${words}") in ()
+    f = followUp ctx i (text "you said: ${words}")
+  in ()
 
 onMessage : Context -> Message -> () ! Eff
 onMessage ctx m
@@ -50,7 +50,6 @@ main u =
       let
         b =
           withHandlers { handlers | ready = onReady, message = onMessage } (withCommands (V.fromList (ping :: echo :: Nil)) (withIntents (V.fromList (Guilds :: GuildMessages :: MessageContent :: Nil)) (bot t)))
-      in let
         registered =
           case getEnv "DISCORD_GUILD" of
             Just g -> registerIn g b

@@ -158,7 +158,6 @@ callWith r method path body extra =
     Nothing ->
       let
         headers = V.map encodeReason extra
-      in let
         deadline = clock () + r.patience
       in attempt r method path body headers (RL.routeOf method path) (RL.majorOf path) 0 deadline
 
@@ -173,7 +172,6 @@ checkRequest : String -> String -> Vector (String, String) -> Maybe String
 checkRequest method path extra =
   let
     cut = M.withDefault (S.byteLength path) (S.indexOf "?" path)
-  in let
     segs = L.drop 1 (S.split "/" (S.take path cut))
   in if method == "" or not (L.all isUpper (S.chars method))
     then Just "the method `${method}`"
@@ -194,7 +192,6 @@ checkHeader found h =
     Nothing ->
       let
         n = fst h
-      in let
         v = snd h
       in if n == "" or not (L.all tokenChar (S.chars n))
         then Just "the header name `${n}`"
@@ -261,9 +258,7 @@ attempt
 attempt r method path body extra route major tries deadline =
   let
     now = clock ()
-  in let
     limits = r.limits
-  in let
     wait = Stm.atomically (\u -> takeTurn limits route major now)
   in if wait > 0
     then (if now + wait > deadline
@@ -274,24 +269,16 @@ attempt r method path body extra route major tries deadline =
       Ok resp ->
         let
           text = Http.bodyText resp
-        in let
           parsed = if S.trim text == "" then Ok (J.jNull ()) else J.parse text
-        in let
           json =
             case parsed of
               Ok j -> j
               Err _ -> J.jNull ()
-        in let
           status = resp.status
-        in let
           headers = Http.responseHeaders resp
-        in let
           retryAfter = if status == 429 then millis "retry_after" json else 0
-        in let
           global = status == 429 and bool "global" json
-        in let
           later = clock ()
-        in let
           u =
             Stm.atomically (\v ->
               Stm.modifyTVar limits (\l ->
@@ -312,21 +299,20 @@ takeTurn : TVar Limits -> String -> String -> Int -> Int ! Stm
 takeTurn limits route major now =
   let
     got = RL.acquire (Stm.readTVar limits) route major now
-  in let w = Stm.writeTVar limits (snd got) in fst got
+    w = Stm.writeTVar limits (snd got)
+  in fst got
 
 -- An error status, as an error.
 failure : Rest -> Int -> Json -> String -> Error
 failure r status json text =
   let
     message = if str "message" json != "" then str "message" json else text
-  in let
     details =
       case field "errors" json of
         Just e -> " ${J.render e}"
         Nothing -> ""
-  in -- Redacted whole, then cut short: cut first, a token across the cut
-  -- would be half shown.
-  let
+    -- Redacted whole, then cut short: cut first, a token across the cut
+    -- would be half shown.
     said = S.take (redact r.token (message ++ details)) 400
   in if status == 401 then Unauthorized said else Http status (int "code" json) said
 
@@ -354,47 +340,39 @@ exchange r method path body extra =
             Ok s ->
               let
                 t = Net.setTimeout s 30000
-              in let
                 payload =
                   case body of
                     Just j -> stringToBytes (J.render j)
                     Nothing -> bytesEmpty
-              in let
                 host =
                   if urlPort u == 80 or urlPort u == 443
                     then urlHost u
                     else "${urlHost u}:${urlPort u}"
-              in let
                 typed =
                   case body of
                     Just _ -> V.singleton ("Content-Type", "application/json")
                     Nothing -> V.empty
-              in let
                 sized =
                   if arrayLen payload > 0 or method == "POST" or method == "PUT" or method == "PATCH"
                     then V.singleton ("Content-Length", showInt (arrayLen payload))
                     else V.empty
-              in let
                 auth =
                   if needsAuth path
                     then V.singleton ("Authorization", "Bot ${reveal r.token}")
                     else V.empty
-              in let
                 headers =
                   V.concat (V.fromList (V.fromList (("Host", host) :: ("User-Agent", r.agent) :: ("Connection", "close") :: Nil) :: auth :: typed :: sized :: extra :: Nil))
-              in let
                 head = "${method} ${urlTarget u} HTTP/1.1\r\n${lines headers}\r\n"
-              in let
                 sent =
                   case Net.writeText s head of
                     Err why -> Err why
                     Ok _ -> if arrayLen payload == 0 then Ok () else Net.write s payload
-              in let
                 got =
                   case sent of
                     Err why -> Err why
                     Ok _ -> Http.readResponse s
-              in let c = Net.close s in got
+                c = Net.close s
+              in got
 
 -- Whether a path is the bot's to authorise. An interaction's callback and a
 -- webhook's with its token are authorised by that token, in the path, and

@@ -279,7 +279,6 @@ got s p
         case p.s of
           Just n -> { s | seq = Just n }
           Nothing -> s
-    in let
       s2 =
         if p.t == "READY"
           then { s1 | sessionId = str "session_id" p.d, resumeUrl = str "resume_gateway_url" p.d }

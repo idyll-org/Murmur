@@ -183,9 +183,7 @@ callback ctx i kind d =
       case d of
         Just x -> ("type", J.jInt kind) :: ("data", x) :: Nil
         Nothing -> ("type", J.jInt kind) :: Nil
-  in let
     id = Interaction.id i
-  in let
     tok = reveal (Interaction.token i)
   in done (guard (id :: Nil) (tok :: Nil) (\u ->
     call (restOf ctx) "POST" "/interactions/${id}/${tok}/callback" (Just (J.jObject (V.fromList fields)))))
@@ -217,7 +215,6 @@ editReply : Context -> Interaction -> Content -> Result Error Message ! Eff
 editReply ctx i c =
   let
     app = Interaction.applicationId i
-  in let
     tok = reveal (Interaction.token i)
   in mapOk messageOf (guard (app :: Nil) (tok :: Nil) (\u ->
     call (restOf ctx) "PATCH" "/webhooks/${app}/${tok}/messages/@original" (Just (contentJson c))))
@@ -227,7 +224,6 @@ deleteReply : Context -> Interaction -> Result Error () ! Eff
 deleteReply ctx i =
   let
     app = Interaction.applicationId i
-  in let
     tok = reveal (Interaction.token i)
   in done (guard (app :: Nil) (tok :: Nil) (\u ->
     call (restOf ctx) "DELETE" "/webhooks/${app}/${tok}/messages/@original" Nothing))
@@ -238,7 +234,6 @@ followUp : Context -> Interaction -> Content -> Result Error Message ! Eff
 followUp ctx i c =
   let
     app = Interaction.applicationId i
-  in let
     tok = reveal (Interaction.token i)
   in mapOk messageOf (guard (app :: Nil) (tok :: Nil) (\u ->
     call (restOf ctx) "POST" "/webhooks/${app}/${tok}" (Just (contentJson c))))

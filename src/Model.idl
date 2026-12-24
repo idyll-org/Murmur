@@ -637,9 +637,7 @@ interactionOf : Json -> Interaction
 interactionOf v =
   let
     d = obj "data" v
-  in let
     member = obj "member" v
-  in let
     who =
       case field "user" member of
         Just u -> u
