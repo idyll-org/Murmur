@@ -83,7 +83,7 @@ withShardOf s = { s | shard = 2, shards = 4 }
 @test
 theIdentify : () -> () ! Eff
 theIdentify u =
-  case parsePayload (identify (withShardOf fresh)) of
+  case fresh |> withShardOf |> identify |> parsePayload of
     Nothing -> assertTrue False "a payload"
     Just pl ->
       let

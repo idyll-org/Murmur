@@ -73,7 +73,7 @@ contentAsSent u =
       assertEq (path ("allowed_mentions" :: "parse" :: Nil) j) (Just (J.jArray V.empty)) "pinging no one"
     e = assertEq (J.get "flags" j) Nothing "not ephemeral"
     f = assertEq (J.get "flags" (contentJson (ephemeral (text "x")))) (Just (J.jInt 64)) "ephemeral"
-    g = assertEq (J.get "allowed_mentions" (contentJson (pinging (text "x")))) Nothing "pinging"
+    g = assertEq (text "x" |> pinging |> contentJson |> J.get "allowed_mentions") Nothing "pinging"
   in assertEq (J.render (embedJson (withField "a" "b" False (withColor 5763719 (withTitle "T" embed))))) "{\"title\":\"T\",\"color\":5763719,\"fields\":[{\"name\":\"a\",\"value\":\"b\",\"inline\":false}]}" "an embed"
 
 echo : Command

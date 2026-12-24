@@ -22,7 +22,7 @@ field key v =
 -- The string at `key`, or "".
 @pub
 str : String -> Json -> String
-str key v = M.withDefault "" (M.andThen J.asString (field key v))
+str key v = v |> field key |> M.andThen J.asString |> M.withDefault ""
 
 -- The string at `key`, `Nothing` where it is missing or `null`.
 @pub
@@ -32,7 +32,7 @@ optStr key v = M.andThen J.asString (field key v)
 -- The integer at `key`, or 0.
 @pub
 int : String -> Json -> Int
-int key v = M.withDefault 0 (M.andThen J.asInt (field key v))
+int key v = v |> field key |> M.andThen J.asInt |> M.withDefault 0
 
 -- The number at `key` in milliseconds, it being in seconds, or 0: what
 -- `retry_after` is. Clamped to a minute before it is multiplied, so that a
@@ -57,7 +57,7 @@ isNaN x
 -- The boolean at `key`, or `False`.
 @pub
 bool : String -> Json -> Bool
-bool key v = M.withDefault False (M.andThen J.asBool (field key v))
+bool key v = v |> field key |> M.andThen J.asBool |> M.withDefault False
 
 -- The array at `key`, or none.
 @pub
@@ -85,7 +85,7 @@ asStrings x =
 -- An object of the fields that are there: `Nothing` leaves its field out.
 @pub
 object : List (String, Maybe Json) -> Json
-object fields = J.jObject (V.fromList (present fields))
+object fields = fields |> present |> V.fromList |> J.jObject
 
 present : List (String, Maybe Json) -> List (String, Json)
 present Nil = Nil
