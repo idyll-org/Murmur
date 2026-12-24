@@ -463,38 +463,38 @@ sessionsAgain run
 -- One connection, until it ends.
 @terminating
 connection : Run -> G.Session -> Socket -> Beat -> Next ! Eff
-connection run s ws beat =
-  let
-    b = Run.bot run
-  in if stopped (Run.ctx run)
-    then let
+connection run s ws beat
+  | stopped (Run.ctx run) =
+    let
       u = stopBeat beat
       c = Ws.close ws 1000 "stopping"
       l = Log.info "gateway: stopped"
     in Finish run (Ok ())
-    else if M.isNothing (Beat.task beat) and clock () > Beat.helloBy beat
-      then let
-        c = Ws.close ws 4000 "no HELLO"
-        l =
-          Log.warn "gateway: no HELLO in ${Timing.helloTimeout (Bot.timing b)} ms; connecting again"
-      in Again run s (G.canResume s) 0
-      else let
-        ticks = Stm.readTVarIO (Beat.ticks beat)
-      in if ticks > Beat.seen beat
-        then apply run s ws { beat | seen = ticks } G.Input.Beat
-        else case flush (Run.ctx run) ws (minute beat) of
-          Err why -> apply run s ws beat (G.Input.Closed 1006 (redact (Bot.token b) why))
-          Ok paced ->
-            case Ws.receiveWithin (Timing.poll (Bot.timing b)) ws of
-              Err e ->
-                apply run s ws paced (G.Input.Closed (Ws.closeCode e) (redact (Bot.token b) (Ws.errorMessage e)))
-              Ok (Nothing, after) -> connection run s after paced
-              Ok (Just (Text t), after) ->
-                (case G.parsePayload t of
-                  Just p -> apply run s after paced (G.Input.Got p)
-                  Nothing -> connection run s after paced)
-              Ok (Just (Close code why), after) -> apply run s after paced (G.Input.Closed code why)
-              Ok (Just _, after) -> connection run s after paced
+  | M.isNothing (Beat.task beat) and clock () > Beat.helloBy beat =
+    let
+      c = Ws.close ws 4000 "no HELLO"
+      l = Log.warn "gateway: no HELLO in ${Timing.helloTimeout (Bot.timing b)} ms; connecting again"
+    in Again run s (G.canResume s) 0
+  | otherwise =
+    let
+      ticks = Stm.readTVarIO (Beat.ticks beat)
+    in if ticks > Beat.seen beat
+      then apply run s ws { beat | seen = ticks } G.Input.Beat
+      else case flush (Run.ctx run) ws (minute beat) of
+        Err why -> apply run s ws beat (G.Input.Closed 1006 (redact (Bot.token b) why))
+        Ok paced ->
+          case Ws.receiveWithin (Timing.poll (Bot.timing b)) ws of
+            Err e ->
+              apply run s ws paced (G.Input.Closed (Ws.closeCode e) (redact (Bot.token b) (Ws.errorMessage e)))
+            Ok (Nothing, after) -> connection run s after paced
+            Ok (Just (Text t), after) ->
+              (case G.parsePayload t of
+                Just p -> apply run s after paced (G.Input.Got p)
+                Nothing -> connection run s after paced)
+            Ok (Just (Close code why), after) -> apply run s after paced (G.Input.Closed code why)
+            Ok (Just _, after) -> connection run s after paced
+  where
+    b = Run.bot run
 
 -- The beat with its count of sends begun again, if a minute has passed.
 minute : Beat -> Beat ! Eff
