@@ -35,8 +35,9 @@ say ctx i what =
   in let f = followUp ctx i (text "you said: ${words}") in ()
 
 onMessage : Context -> Message -> () ! Eff
-onMessage ctx m =
-  if Message.content m == "!ping" then let r = reply ctx m (text "pong") in () else ()
+onMessage ctx m
+  | Message.content m == "!ping" = let r = reply ctx m (text "pong") in ()
+  | otherwise = ()
 
 onReady : Context -> ReadyInfo -> () ! Eff
 onReady ctx r = putStrLn "ready as ${User.username (ReadyInfo.user r)}"

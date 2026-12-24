@@ -218,12 +218,11 @@ acquire l0 route major now =
       else let
         counted = if free then l else { l | windowCount = l.windowCount + 1 }
       in case H.lookup key l.buckets of
-        Just b ->
-          if now >= b.resetAt
-            then refill counted key b now
-            else if b.remaining <= 0
-              then (clampWait (b.resetAt - now), l)
-              else (0, { counted | buckets = H.insert key { b | remaining = b.remaining - 1 } l.buckets })
+        Just b
+          | now >= b.resetAt -> refill counted key b now
+          | b.remaining <= 0 -> (clampWait (b.resetAt - now), l)
+          | otherwise ->
+            (0, { counted | buckets = H.insert key { b | remaining = b.remaining - 1 } l.buckets })
         Nothing -> (0, counted)
 
 -- A bucket past its reset: as full as it holds, less this request, until

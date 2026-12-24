@@ -427,18 +427,16 @@ churn : Listener -> Int -> Bool -> Int -> Int ! Eff
 churn l until afterIdentify n =
   case nextConnection l of
     Err _ -> n
-    Ok ws ->
-      if nowMs () > until
-        then let c = closeWith ws 4004 "done" in n + 1
-        else if afterIdentify
-          then let
-            a = hello ws 1000
-          in case hearOp ws 2 of
-            (ident, after) ->
-              let
-                c = closeWith after 4009 "Session timed out"
-              in churn l until afterIdentify (n + 1)
-          else let c = closeWith ws 4000 "Unknown error" in churn l until afterIdentify (n + 1)
+    Ok ws
+      | nowMs () > until -> let c = closeWith ws 4004 "done" in n + 1
+      | afterIdentify ->
+        let
+          a = hello ws 1000
+        in case hearOp ws 2 of
+          (ident, after) ->
+            let c = closeWith after 4009 "Session timed out" in churn l until afterIdentify (n + 1)
+      | otherwise ->
+        let c = closeWith ws 4000 "Unknown error" in churn l until afterIdentify (n + 1)
 
 churned : Bool -> (Int, Int) ! Eff
 churned afterIdentify =
