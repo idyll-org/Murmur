@@ -13,25 +13,17 @@ routes u =
   let
     a =
       assertEq (routeOf "POST" "/channels/123/messages") "POST /channels/:id/messages" "the channel is the major"
-  in let
     b =
       assertEq (routeOf "DELETE" "/channels/1/messages/2") "DELETE /channels/:id/messages/:id" "and the message an id"
-  in let
     c = assertEq (routeOf "GET" "/guilds/9?with_counts=true") "GET /guilds/:id" "no query"
-  in let
     d =
       assertEq (routeOf "POST" "/interactions/55/abc.def/callback") "POST /interactions/:id/:token/callback" "an interaction's id and token"
-  in let
     e =
       assertEq (routeOf "PATCH" "/webhooks/7/tok/messages/@original") "PATCH /webhooks/:id/:token/messages/@original" "a webhook's"
-  in let
     f = assertEq (majorOf "/channels/123/messages/4") "channels/123" "the channel"
-  in let
     g = assertEq (majorOf "/interactions/55/abc.def/callback") "interactions/55" "the interaction"
-  in let
     h =
       assertFalse (S.contains "tok" (majorOf "/webhooks/7/tok/messages/@original")) "a webhook's token, hashed"
-  in let
     i =
       assertTrue (S.startsWith "webhooks/7/" (majorOf "/webhooks/7/tok/messages/@original")) "with its id"
   in assertEq (majorOf "/gateway/bot") "" "none"
@@ -41,15 +33,10 @@ seconds : () -> () ! Eff
 seconds u =
   let
     a = assertEq (secondsText "1.25") (Just 1250) "a fraction"
-  in let
     b = assertEq (secondsText "60") (Just 60000) "whole"
-  in let
     c = assertEq (secondsText "0.3") (Just 300) "a tenth"
-  in let
     d = assertEq (secondsText "0.0005") (Just 1) "rounded up"
-  in let
     e = assertEq (secondsText "1000000000") (Just maxWait) "a billion seconds is a minute"
-  in let
     f = assertEq (secondsText "1e300") Nothing "not Discord's way of writing it"
   in assertEq (secondsText "soon") Nothing "not a number"
 
@@ -76,15 +63,10 @@ aBucketEmpties : () -> () ! Eff
 aBucketEmpties u =
   let
     l = observe fresh route "channels/1" 200 headers 0 False 1000
-  in let
     first = acquire l route "channels/1" 1100
-  in let
     second = acquire (after first) route "channels/1" 1200
-  in let
     third = acquire (after first) route "channels/1" 3600
-  in let
     a = assertEq (waitOf first) 0 "the one left"
-  in let
     b = assertEq (waitOf second) 2300 "until 3500"
   in assertEq (waitOf third) 0 "after the reset"
 
@@ -95,7 +77,6 @@ aMajorParameterSplitsABucket u =
   let
     l =
       observe fresh route "channels/1" 200 (hs (("X-RateLimit-Bucket", "abcd") :: ("X-RateLimit-Remaining", "0") :: ("X-RateLimit-Reset-After", "1") :: Nil)) 0 False 0
-  in let
     a = assertEq (waitOf (acquire l route "channels/1" 10)) 990 "this channel waits"
   in assertEq (waitOf (acquire l route "channels/2" 10)) 0 "that one does not"
 
@@ -106,7 +87,6 @@ aRouteFollowsItsBucketsName u =
   let
     l =
       observe fresh route "channels/1" 200 (hs (("X-RateLimit-Bucket", "shared") :: ("X-RateLimit-Remaining", "0") :: ("X-RateLimit-Reset-After", "1") :: Nil)) 0 False 0
-  in let
     m =
       observe l "PATCH /channels/:id/messages/:id" "channels/1" 200 (hs (("X-RateLimit-Bucket", "shared") :: Nil)) 0 False 0
   in assertEq (waitOf (acquire m "PATCH /channels/:id/messages/:id" "channels/1" 500)) 500 "the other route waits too"
@@ -116,7 +96,6 @@ a429 : () -> () ! Eff
 a429 u =
   let
     l = observe fresh route "channels/1" 429 V.empty 1500 False 100
-  in let
     a = assertEq (waitOf (acquire l route "channels/1" 200)) 1400 "the route waits"
   in assertEq (waitOf (acquire l "GET /guilds/1" "guilds/1" 200)) 0 "others do not"
 
@@ -125,7 +104,6 @@ aGlobal429 : () -> () ! Eff
 aGlobal429 u =
   let
     l = observe fresh route "channels/1" 429 V.empty 2000 True 100
-  in let
     a = assertEq (waitOf (acquire l route "channels/1" 200)) 1900 "the route waits"
   in assertEq (waitOf (acquire l "GET /guilds/1" "guilds/1" 200)) 1900 "and every other"
 
@@ -140,7 +118,6 @@ theGlobalLimitIsFiftyASecond : () -> () ! Eff
 theGlobalLimitIsFiftyASecond u =
   let
     l = fill fresh 50
-  in let
     a =
       assertEq (waitOf (acquire l "GET /y" "" 5400)) 600 "the fifty-first waits for the second to end"
   in assertEq (waitOf (acquire l "GET /y" "" 6000)) 0 "and goes in the next"
@@ -151,10 +128,8 @@ waitsAreClamped : () -> () ! Eff
 waitsAreClamped u =
   let
     l = observe fresh route "channels/1" 429 V.empty 999999999999 True 100
-  in let
     a =
       assertEq (waitOf (acquire l route "channels/1" 200)) (maxWait - 100) "a global one, a minute from when it was said"
-  in let
     m =
       observe fresh route "channels/1" 200 (hs (("X-RateLimit-Remaining", "0") :: ("X-RateLimit-Reset-After", "99999999999") :: Nil)) 0 False 0
   in assertEq (waitOf (acquire m route "channels/1" 0)) maxWait "a bucket's"
@@ -166,21 +141,13 @@ interactionsAreExempt : () -> () ! Eff
 interactionsAreExempt u =
   let
     callback = routeOf "POST" "/interactions/1/t/callback"
-  in let
     a = assertTrue (exempt callback) "the callback"
-  in let
     b = assertTrue (exempt (routeOf "POST" "/webhooks/1/t")) "a webhook with its token"
-  in let
     c = assertFalse (exempt route) "a message is not"
-  in let
     l = observe fresh route "channels/1" 429 V.empty 5000 True 0
-  in let
     d = assertEq (waitOf (acquire l callback "interactions/1" 10)) 0 "a global 429 does not hold it"
-  in let
     full = fill fresh 50
-  in let
     e = assertEq (waitOf (acquire full callback "interactions/2" 5100)) 0 "nor the fifty a second"
-  in let
     g = observe fresh callback "interactions/1" 429 V.empty 5000 True 0
   in assertEq (waitOf (acquire g route "channels/1" 10)) 0 "and its own global 429 holds no one else"
 
@@ -191,17 +158,11 @@ aBucketRefills u =
   let
     told =
       hs (("X-RateLimit-Limit", "2") :: ("X-RateLimit-Remaining", "0") :: ("X-RateLimit-Reset-After", "1") :: Nil)
-  in let
     l = observe fresh route "channels/1" 200 told 0 False 0
-  in let
     first = acquire l route "channels/1" 1500
-  in let
     second = acquire (after first) route "channels/1" 1600
-  in let
     third = acquire (after second) route "channels/1" 1700
-  in let
     a = assertEq (waitOf first) 0 "refilled"
-  in let
     b = assertEq (waitOf second) 0 "the second of two"
   in assertEq (waitOf third) 800 "the third waits for the next reset"
 
@@ -211,7 +172,6 @@ noTokenInTheLimits : () -> () ! Eff
 noTokenInTheLimits u =
   let
     path = "/webhooks/7/aW50ZXJhY3Rpb24-secret/messages/@original"
-  in let
     l =
       observe fresh (routeOf "PATCH" path) (majorOf path) 200 (hs (("X-RateLimit-Bucket", "b") :: ("X-RateLimit-Remaining", "1") :: ("X-RateLimit-Reset-After", "1") :: Nil)) 0 False 0
   in assertFalse (S.contains "secret" "${l:?}") "not in its Debug"

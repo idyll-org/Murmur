@@ -133,7 +133,6 @@ routeOf : String -> String -> String
 routeOf method path =
   let
     segs = V.fromList (S.split "/" (pathOnly path))
-  in let
     kept = V.map (\i -> segment segs i) (V.range 0 (V.len segs))
   in "${method} ${S.join "/" (V.toList kept)}"
 
@@ -147,7 +146,6 @@ segment : Vector String -> Int -> String
 segment segs i =
   let
     s = V.getOr "" segs i
-  in let
     twoBefore = if i >= 2 then V.getOr "" segs (i - 2) else ""
   in if twoBefore == "webhooks" or twoBefore == "interactions"
     then ":token"
@@ -172,7 +170,6 @@ majorFrom segs i
   | otherwise =
     let
       s = V.getOr "" segs i
-    in let
       id = V.getOr "" segs (i + 1)
     in if s == "webhooks"
       then (case V.get segs (i + 2) of
@@ -207,9 +204,7 @@ acquire : Limits -> String -> String -> Int -> (Int, Limits)
 acquire l0 route major now =
   let
     free = exempt route
-  in let
     l = if now >= l0.windowStart + 1000 then { l0 | windowStart = now, windowCount = 0 } else l0
-  in let
     key = bucketKey l route major
   in if not free and now < l.globalUntil
     then (clampWait (l.globalUntil - now), l)
@@ -251,11 +246,8 @@ secondsText : String -> Maybe Int
 secondsText t =
   let
     s = S.trim t
-  in let
     cut = M.withDefault (S.byteLength s) (S.indexOf "." s)
-  in let
     whole = S.take s cut
-  in let
     rest = S.drop s (cut + 1)
   in if s == "" or not (allDigits whole) or not (allDigits rest) or (whole == "" and rest == "")
     then Nothing
@@ -263,9 +255,7 @@ secondsText t =
       then Just maxWait
       else let
         w = M.withDefault 0 (S.toInt whole)
-      in let
         frac = M.withDefault 0 (S.toInt (S.take (rest ++ "000") 3))
-      in let
         up = if L.any (\c -> c != '0') (S.chars (S.drop rest 3)) then 1 else 0
       in Just (clampWait (w * 1000 + frac + up))
 
@@ -293,13 +283,9 @@ observe l route major status headers retryAfter global now =
       case header "X-RateLimit-Bucket" headers of
         Just name -> { l | routes = H.insert route name l.routes }
         Nothing -> l
-  in let
     kept = prune named now
-  in let
     key = bucketKey kept route major
-  in let
     limit = M.withDefault 0 (intHeader "X-RateLimit-Limit" headers)
-  in let
     updated = told kept key limit headers now
   in if status != 429
     then updated
@@ -308,9 +294,7 @@ observe l route major status headers retryAfter global now =
         clampWait (if retryAfter > 0
           then retryAfter
           else M.withDefault 1000 (M.andThen secondsText (header "Retry-After" headers)))
-    in let
       scope = M.withDefault "" (M.map S.toLower (header "X-RateLimit-Scope" headers))
-    in let
       isGlobal =
         global or scope == "global" or M.map S.toLower (header "X-RateLimit-Global" headers) == Just "true"
     in if isGlobal and not (exempt route)
