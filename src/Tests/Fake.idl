@@ -45,23 +45,21 @@ fakeApi answer =
   case Net.listen "127.0.0.1" 0 of
     Err why -> fakeApi answer
     Ok l ->
-      let
-        port =
-          case Net.port l of
-            Ok p -> p
-            Err _ -> 0
-        seen = Stm.newTVarIO V.empty
-        t =
-          Thread.spawn (\u ->
-            Http.onItsOwn (\v ->
-              Http.serveOn l (\req -> answer (Stm.atomically (\w -> keep seen req)) req)))
+      let port =
+            case Net.port l of
+              Ok p -> p
+              Err _ -> 0
+          seen = Stm.newTVarIO V.empty
+          t =
+            Thread.spawn (\u ->
+              Http.onItsOwn (\v ->
+                Http.serveOn l (\req -> answer (Stm.atomically (\w -> keep seen req)) req)))
       in Api { base = "http://127.0.0.1:${port}", seen = seen, listener = l }
 
 keep : TVar (Vector Request) -> Request -> Int ! Stm
 keep seen req =
-  let
-    before = Stm.readTVar seen
-    w = Stm.writeTVar seen (V.pushBack before req)
+  let before = Stm.readTVar seen
+      w = Stm.writeTVar seen (V.pushBack before req)
   in V.len before
 
 @pub
@@ -82,8 +80,7 @@ awaitSeen seen n = awaitFrom seen n 40
 @terminating
 awaitFrom : TVar (Vector Request) -> Int -> Int -> Vector Request ! Eff
 awaitFrom seen n tries =
-  let
-    got = Stm.readTVarIO seen
+  let got = Stm.readTVarIO seen
   in if V.len got >= n or tries <= 0 then got else let s = sleep 50 in awaitFrom seen n (tries - 1)
 
 @pub
@@ -113,9 +110,8 @@ alone body =
   handle body () with
     return x -> x
     abort m k ->
-      let
-        a = putErr "a test's thread gave up: "
-        b = putErr m
+      let a = putErr "a test's thread gave up: "
+          b = putErr m
       in putErr "\n"
 
 -- What `body` answers, if it answers within `ms` milliseconds; `Nothing`
@@ -124,13 +120,12 @@ alone body =
 @pub
 within : {a : Type} -> Int -> (() -> a ! Eff) -> Maybe a ! Eff
 within ms body =
-  let
-    ch = Thread.newChannel ()
-    t = Thread.spawn (\u -> alone (\v -> Thread.send ch (Just (body ()))))
-    timer = Thread.spawn (\u -> let s = sleep ms in Thread.send ch Nothing)
-    got = Thread.receive ch
-    c = Thread.cancel t
-    d = Thread.cancel timer
+  let ch = Thread.newChannel ()
+      t = Thread.spawn (\u -> alone (\v -> Thread.send ch (Just (body ()))))
+      timer = Thread.spawn (\u -> let s = sleep ms in Thread.send ch Nothing)
+      got = Thread.receive ch
+      c = Thread.cancel t
+      d = Thread.cancel timer
   in got
 
 -- `body` on a thread of its own, its answer awaited with `Thread.await`:
@@ -144,10 +139,9 @@ guarded body =
   handle body () with
     return x -> Just x
     abort m k ->
-      let
-        a = putErr "a test's thread gave up: "
-        b = putErr m
-        c = putErr "\n"
+      let a = putErr "a test's thread gave up: "
+          b = putErr m
+          c = putErr "\n"
       in Nothing
 
 -- --- the gateway -------------------------------------------------------------
@@ -160,11 +154,10 @@ gatewayListener u =
   case Net.listen "127.0.0.1" 0 of
     Err why -> gatewayListener ()
     Ok l ->
-      let
-        port =
-          case Net.port l of
-            Ok p -> p
-            Err _ -> 0
+      let port =
+            case Net.port l of
+              Ok p -> p
+              Err _ -> 0
       in (l, "ws://127.0.0.1:${port}")
 
 -- The next connection, its handshake answered.
@@ -179,17 +172,15 @@ nextConnection l =
 @pub
 say : Socket -> Int -> Json -> () ! Eff
 say ws op d =
-  let
-    r = Ws.sendText ws (J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil))))
+  let r = Ws.sendText ws (J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil))))
   in ()
 
 -- A dispatch to the bot.
 @pub
 dispatchTo : Socket -> Int -> String -> Json -> () ! Eff
 dispatchTo ws s t d =
-  let
-    r =
-      Ws.sendText ws (J.render (J.jObject (V.fromList (("op", J.jInt 0) :: ("s", J.jInt s) :: ("t", J.jString t) :: ("d", d) :: Nil))))
+  let r =
+        Ws.sendText ws (J.render (J.jObject (V.fromList (("op", J.jInt 0) :: ("s", J.jInt s) :: ("t", J.jString t) :: ("d", d) :: Nil))))
   in ()
 
 closeJson : Int -> Json
@@ -219,8 +210,7 @@ hearOp : Socket -> Int -> (Json, Socket) ! Eff
 hearOp ws op =
   case hear ws of
     (j, after) ->
-      let
-        got = M.andThen J.asInt (J.get "op" j)
+      let got = M.andThen J.asInt (J.get "op" j)
       in if got == Just op
         then (j, after)
         else if got == Just 1

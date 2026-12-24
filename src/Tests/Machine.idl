@@ -71,10 +71,9 @@ acts xs = V.fromList xs
 @test
 helloStartsTheHeartbeatAndIdentifies : () -> () ! Eff
 helloStartsTheHeartbeatAndIdentifies u =
-  let
-    r = step fresh hello
-    a = assertEq (sessionOf r).interval 41250 "the interval"
-    b = assertTrue (V.any (\x -> x == StartHeartbeat 41250) (actionsOf r)) "the heartbeat"
+  let r = step fresh hello
+      a = assertEq (sessionOf r).interval 41250 "the interval"
+      b = assertTrue (V.any (\x -> x == StartHeartbeat 41250) (actionsOf r)) "the heartbeat"
   in assertEq (sent (actionsOf r)) (ints (2 :: Nil)) "IDENTIFY"
 
 withShardOf : Session -> Session
@@ -86,38 +85,34 @@ theIdentify u =
   case parsePayload (identify (withShardOf fresh)) of
     Nothing -> assertTrue False "a payload"
     Just pl ->
-      let
-        a = assertEq pl.op 2 "op 2"
-        b =
-          assertEq (J.get "token" pl.d) (Just (J.jString secret)) "the token, to the gateway alone"
-        c = assertEq (J.get "intents" pl.d) (Just (J.jInt 513)) "the intents"
+      let a = assertEq pl.op 2 "op 2"
+          b =
+            assertEq (J.get "token" pl.d) (Just (J.jString secret)) "the token, to the gateway alone"
+          c = assertEq (J.get "intents" pl.d) (Just (J.jInt 513)) "the intents"
       in assertEq (J.get "shard" pl.d) (Just (J.jArray (V.fromList (J.jInt 2 :: J.jInt 4 :: Nil)))) "the shard"
 
 @test
 aDispatchMovesTheSequenceOn : () -> () ! Eff
 aDispatchMovesTheSequenceOn u =
-  let
-    r = steps fresh (hello :: ready :: dispatch 2 "MESSAGE_CREATE" (obj Nil) :: Nil)
-    s = sessionOf r
-    a = assertEq s.seq (Just 2) "the sequence"
-    b = assertEq s.sessionId "abc" "READY's session"
-    c = assertEq s.resumeUrl "wss://resume.example" "and where to resume"
+  let r = steps fresh (hello :: ready :: dispatch 2 "MESSAGE_CREATE" (obj Nil) :: Nil)
+      s = sessionOf r
+      a = assertEq s.seq (Just 2) "the sequence"
+      b = assertEq s.sessionId "abc" "READY's session"
+      c = assertEq s.resumeUrl "wss://resume.example" "and where to resume"
   in assertEq (actionsOf r) (acts (Emit "MESSAGE_CREATE" (obj Nil) :: Nil)) "handed on"
 
 @test
 aBeatSendsAHeartbeatWithTheSequence : () -> () ! Eff
 aBeatSendsAHeartbeatWithTheSequence u =
-  let
-    r = steps fresh (hello :: ready :: Beat :: Nil)
-    a =
-      assertEq (actionsOf r) (acts (Send (J.render (obj (("op", J.jInt 1) :: ("d", J.jInt 1) :: Nil))) :: Nil)) "op 1, d 1"
+  let r = steps fresh (hello :: ready :: Beat :: Nil)
+      a =
+        assertEq (actionsOf r) (acts (Send (J.render (obj (("op", J.jInt 1) :: ("d", J.jInt 1) :: Nil))) :: Nil)) "op 1, d 1"
   in assertEq (sessionOf r).acked False "awaiting its ACK"
 
 @test
 anAckedHeartbeatLetsTheNextGo : () -> () ! Eff
 anAckedHeartbeatLetsTheNextGo u =
-  let
-    r = steps fresh (hello :: Beat :: p 11 (J.jNull ()) :: Beat :: Nil)
+  let r = steps fresh (hello :: Beat :: p 11 (J.jNull ()) :: Beat :: Nil)
   in assertEq (sent (actionsOf r)) (ints (1 :: Nil)) "another heartbeat"
 
 -- A beat when the last heartbeat went unanswered: the connection is a
@@ -125,49 +120,43 @@ anAckedHeartbeatLetsTheNextGo u =
 @test
 anUnackedHeartbeatIsAZombie : () -> () ! Eff
 anUnackedHeartbeatIsAZombie u =
-  let
-    r = steps fresh (hello :: ready :: Beat :: Beat :: Nil)
+  let r = steps fresh (hello :: ready :: Beat :: Beat :: Nil)
   in assertEq (actionsOf r) (acts (Reconnect True 0 :: Nil)) "reconnect, resuming"
 
 @test
 theGatewayAsksForAHeartbeat : () -> () ! Eff
 theGatewayAsksForAHeartbeat u =
-  let
-    r = steps fresh (hello :: ready :: p 1 (J.jNull ()) :: Nil)
+  let r = steps fresh (hello :: ready :: p 1 (J.jNull ()) :: Nil)
   in assertEq (sent (actionsOf r)) (ints (1 :: Nil)) "at once"
 
 @test
 reconnectResumes : () -> () ! Eff
 reconnectResumes u =
-  let
-    r = steps fresh (hello :: ready :: p 7 (J.jNull ()) :: Nil)
-    a = assertEq (actionsOf r) (acts (Reconnect True 0 :: Nil)) "op 7"
-    again = step (sessionOf r) hello
+  let r = steps fresh (hello :: ready :: p 7 (J.jNull ()) :: Nil)
+      a = assertEq (actionsOf r) (acts (Reconnect True 0 :: Nil)) "op 7"
+      again = step (sessionOf r) hello
   in assertEq (sent (actionsOf again)) (ints (6 :: Nil)) "then RESUME, after the next HELLO"
 
 @test
 theResume : () -> () ! Eff
 theResume u =
-  let
-    s = sessionOf (steps fresh (hello :: ready :: dispatch 5 "TYPING_START" (obj Nil) :: Nil))
+  let s = sessionOf (steps fresh (hello :: ready :: dispatch 5 "TYPING_START" (obj Nil) :: Nil))
   in case parsePayload (resume s) of
     Nothing -> assertTrue False "a payload"
     Just pl ->
-      let
-        a = assertEq pl.op 6 "op 6"
-        b = assertEq (J.get "session_id" pl.d) (Just (J.jString "abc")) "the session"
+      let a = assertEq pl.op 6 "op 6"
+          b = assertEq (J.get "session_id" pl.d) (Just (J.jString "abc")) "the session"
       in assertEq (J.get "seq" pl.d) (Just (J.jInt 5)) "the sequence"
 
 @test
 anInvalidSession : () -> () ! Eff
 anInvalidSession u =
-  let
-    resumable = steps fresh (hello :: ready :: p 9 (J.jBool True) :: Nil)
-    a = assertEq (actionsOf resumable) (acts (Reconnect True 0 :: Nil)) "resumable: resume"
-    gone = steps fresh (hello :: ready :: p 9 (J.jBool False) :: Nil)
-    b =
-      assertEq (actionsOf gone) (acts (Reconnect False invalidSessionWait :: Nil)) "not: a new session, after a wait"
-    c = assertEq (canResume (sessionOf gone)) False "forgotten"
+  let resumable = steps fresh (hello :: ready :: p 9 (J.jBool True) :: Nil)
+      a = assertEq (actionsOf resumable) (acts (Reconnect True 0 :: Nil)) "resumable: resume"
+      gone = steps fresh (hello :: ready :: p 9 (J.jBool False) :: Nil)
+      b =
+        assertEq (actionsOf gone) (acts (Reconnect False invalidSessionWait :: Nil)) "not: a new session, after a wait"
+      c = assertEq (canResume (sessionOf gone)) False "forgotten"
   in assertEq (sent (actionsOf (step (sessionOf gone) hello))) (ints (2 :: Nil)) "IDENTIFY again"
 
 afterClose : Int -> Vector Action
@@ -176,35 +165,32 @@ afterClose code = actionsOf (steps fresh (hello :: ready :: Closed code "" :: Ni
 @test
 closeCodes : () -> () ! Eff
 closeCodes u =
-  let
-    a = assertEq (afterClose 4000) (acts (Reconnect True 0 :: Nil)) "4000: resume"
-    b = assertEq (afterClose 1006) (acts (Reconnect True 0 :: Nil)) "1006: resume"
-    c = assertEq (afterClose 4007) (acts (Reconnect False 0 :: Nil)) "4007: a new session"
-    d = assertEq (afterClose 4009) (acts (Reconnect False 0 :: Nil)) "4009: a new session"
-    e = assertEq (afterClose 4004) (acts (Stop 4004 (closeReason 4004) :: Nil)) "4004: stop"
-    f =
-      assertEq (V.map closeMeaning (ints (4010 :: 4011 :: 4012 :: 4013 :: 4014 :: Nil))) (V.map (\x ->
-        CloseMeaning.Fatal) (ints (1 :: 2 :: 3 :: 4 :: 5 :: Nil))) "the other fatal ones"
+  let a = assertEq (afterClose 4000) (acts (Reconnect True 0 :: Nil)) "4000: resume"
+      b = assertEq (afterClose 1006) (acts (Reconnect True 0 :: Nil)) "1006: resume"
+      c = assertEq (afterClose 4007) (acts (Reconnect False 0 :: Nil)) "4007: a new session"
+      d = assertEq (afterClose 4009) (acts (Reconnect False 0 :: Nil)) "4009: a new session"
+      e = assertEq (afterClose 4004) (acts (Stop 4004 (closeReason 4004) :: Nil)) "4004: stop"
+      f =
+        assertEq (V.map closeMeaning (ints (4010 :: 4011 :: 4012 :: 4013 :: 4014 :: Nil))) (V.map (\x ->
+          CloseMeaning.Fatal) (ints (1 :: 2 :: 3 :: 4 :: 5 :: Nil))) "the other fatal ones"
   in assertEq (V.map closeMeaning (ints (4001 :: 4002 :: 4003 :: 4005 :: 4008 :: Nil))) (V.map (\x ->
     CloseMeaning.Resumable) (ints (1 :: 2 :: 3 :: 4 :: 5 :: Nil))) "and some that are not"
 
 @test
 whereToConnect : () -> () ! Eff
 whereToConnect u =
-  let
-    s = sessionOf (steps fresh (hello :: ready :: Nil))
-    a =
-      assertEq (connectUrl s "wss://gateway.discord.gg" False) "wss://gateway.discord.gg/?v=10&encoding=json" "the gateway"
-    b =
-      assertEq (connectUrl s "wss://gateway.discord.gg" True) "wss://resume.example/?v=10&encoding=json" "to resume"
+  let s = sessionOf (steps fresh (hello :: ready :: Nil))
+      a =
+        assertEq (connectUrl s "wss://gateway.discord.gg" False) "wss://gateway.discord.gg/?v=10&encoding=json" "the gateway"
+      b =
+        assertEq (connectUrl s "wss://gateway.discord.gg" True) "wss://resume.example/?v=10&encoding=json" "to resume"
   in assertEq (connectUrl fresh "wss://g/" True) "wss://g/?v=10&encoding=json" "nowhere to resume yet"
 
 @test
 theFirstBeatIsJittered : () -> () ! Eff
 theFirstBeatIsJittered u =
-  let
-    a = assertEq (firstBeat 41250 0.0) 0 "at once"
-    b = assertEq (firstBeat 41250 0.5) 20625 "half way"
+  let a = assertEq (firstBeat 41250 0.0) 0 "at once"
+      b = assertEq (firstBeat 41250 0.5) 20625 "half way"
   in assertTrue (firstBeat 41250 0.999 < 41250) "within one interval"
 
 -- A HELLO with no interval, or one of 0, starts no heartbeat: the bot
@@ -212,10 +198,10 @@ theFirstBeatIsJittered u =
 @test
 aHelloWithoutAnInterval : () -> () ! Eff
 aHelloWithoutAnInterval u =
-  let
-    a = assertEq (actionsOf (step fresh (p 10 (obj Nil)))) (acts (Reconnect False 0 :: Nil)) "none"
-    b =
-      assertEq (actionsOf (step fresh (p 10 (obj (("heartbeat_interval", J.jInt 0) :: Nil))))) (acts (Reconnect False 0 :: Nil)) "0"
+  let a =
+        assertEq (actionsOf (step fresh (p 10 (obj Nil)))) (acts (Reconnect False 0 :: Nil)) "none"
+      b =
+        assertEq (actionsOf (step fresh (p 10 (obj (("heartbeat_interval", J.jInt 0) :: Nil))))) (acts (Reconnect False 0 :: Nil)) "0"
   in assertEq (actionsOf (step (sessionOf (steps fresh (hello :: ready :: Nil))) (p 10 (obj (("heartbeat_interval", J.jInt (0 - 5)) :: Nil))))) (acts (Reconnect True 0 :: Nil)) "below 0, with a session to resume"
 
 -- 4008, rate limited: resume, but not at once.

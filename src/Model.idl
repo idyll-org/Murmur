@@ -201,8 +201,7 @@ withColor c e =
 @pub
 withField : String -> String -> Bool -> Embed -> Embed
 withField name value inline e =
-  let
-    f = EmbedField { name = name, value = value, inline = inline }
+  let f = EmbedField { name = name, value = value, inline = inline }
   in rebuild e (Embed.title e) (Embed.description e) (Embed.url e) (Embed.color e) (V.pushBack (Embed.fields e) f) (Embed.footer e) (Embed.image e) (Embed.thumbnail e) (Embed.author e) (Embed.timestamp e)
 
 @pub
@@ -635,13 +634,12 @@ instance PartialEq Interaction where
 @pub
 interactionOf : Json -> Interaction
 interactionOf v =
-  let
-    d = obj "data" v
-    member = obj "member" v
-    who =
-      case field "user" member of
-        Just u -> u
-        Nothing -> obj "user" v
+  let d = obj "data" v
+      member = obj "member" v
+      who =
+        case field "user" member of
+          Just u -> u
+          Nothing -> obj "user" v
   in Interaction {
     id = str "id" v,
     applicationId = str "application_id" v,
