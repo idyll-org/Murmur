@@ -273,13 +273,13 @@ choiceJson ch = J.jObject (V.fromList (("name", J.jString (fst ch)) :: ("value",
 optJson : Opt -> Json
 optJson o =
   object (
-    ("type", integer (kindCode (Opt.kind o)))
+    ("type", o |> Opt.kind |> kindCode |> integer)
       :: ("name", string (Opt.name o))
       :: ("description", string (Opt.description o))
       :: ("required", boolean (Opt.required o))
       :: ("choices", if V.isEmpty (Opt.choices o)
         then Nothing
-        else Just (J.jArray (V.map choiceJson (Opt.choices o))))
+        else Just (o |> Opt.choices |> V.map choiceJson |> J.jArray))
       :: Nil)
 
 -- The command of `commands` an interaction is for, if there is one.

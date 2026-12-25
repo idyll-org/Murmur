@@ -164,16 +164,16 @@ isUpper : Char -> Bool
 isUpper c = c >= 'A' and c <= 'Z'
 
 badSegment : String -> Bool
-badSegment g = g == "" or g == "." or g == ".." or not (L.all segmentChar (S.chars g))
+badSegment g = g == "" or g == "." or g == ".." or (g |> S.chars |> L.all segmentChar |> not)
 
 -- Why a request may not go as it is, if it may not.
 checkRequest : String -> String -> Vector (String, String) -> Maybe String
 checkRequest method path extra
-  | method == "" or not (L.all isUpper (S.chars method)) = Just "the method `${method}`"
+  | method == "" or (method |> S.chars |> L.all isUpper |> not) = Just "the method `${method}`"
   | not (S.startsWith "/" path) = Just "a path that does not start with `/`"
   | L.any badSegment segs =
     Just "a path segment that is not an id, a name or a token: `${S.take path cut}`"
-  | not (L.all queryChar (S.chars (S.drop path cut))) =
+  | S.drop path cut |> S.chars |> L.all queryChar |> not =
     Just "a query with a space or a control character"
   | S.contains "#" path = Just "a `#` in the path or the query"
   | otherwise = V.foldl checkHeader Nothing extra
@@ -188,7 +188,7 @@ checkHeader found h =
     Nothing ->
       let n = fst h
           v = snd h
-      in if n == "" or not (L.all tokenChar (S.chars n))
+      in if n == "" or (n |> S.chars |> L.all tokenChar |> not)
         then Just "the header name `${n}`"
         else if L.any (\x -> x == S.toLower n) reserved
           then Just "the header `${n}`, which this package sets itself"
@@ -375,4 +375,4 @@ headerLine : (String, String) -> String
 headerLine h = "${fst h}: ${snd h}\r\n"
 
 lines : Vector (String, String) -> String
-lines headers = S.concatAll (V.toList (V.map headerLine headers))
+lines headers = headers |> V.map headerLine |> V.toList |> S.concatAll

@@ -98,7 +98,7 @@ bodyOf req =
 -- The first header of that name a request has, or "".
 @pub
 headerOf : String -> Request -> String
-headerOf name req = M.withDefault "" (Http.header name (Http.requestHeaders req))
+headerOf name req = req |> Http.requestHeaders |> Http.header name |> M.withDefault ""
 
 -- --- threads -----------------------------------------------------------------
 

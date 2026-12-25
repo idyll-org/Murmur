@@ -127,7 +127,11 @@ aRouteThatStaysLimited u =
 
 limited : String -> String -> String -> Response
 limited left after body =
-  Http.withHeader "X-RateLimit-Bucket" "b1" (Http.withHeader "X-RateLimit-Remaining" left (Http.withHeader "X-RateLimit-Reset-After" after (json 200 body)))
+  body
+    |> json 200
+    |> Http.withHeader "X-RateLimit-Reset-After" after
+    |> Http.withHeader "X-RateLimit-Remaining" left
+    |> Http.withHeader "X-RateLimit-Bucket" "b1"
 
 -- A bucket the API says is empty holds the next request on that route until
 -- it resets, and not another channel's.

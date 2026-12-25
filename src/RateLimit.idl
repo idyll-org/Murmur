@@ -131,7 +131,7 @@ fresh =
 @pub
 routeOf : String -> String -> String
 routeOf method path =
-  let segs = V.fromList (S.split "/" (pathOnly path))
+  let segs = path |> pathOnly |> S.split "/" |> V.fromList
       kept = V.map (\i -> segment segs i) (V.range 0 (V.len segs))
   in "${method} ${S.join "/" (V.toList kept)}"
 
@@ -160,7 +160,7 @@ isId s = S.byteLength s > 0 and L.all isDigit (S.chars s)
 -- webhook and the hash of its token, or "".
 @pub
 majorOf : String -> String
-majorOf path = majorFrom (V.fromList (S.split "/" (pathOnly path))) 0
+majorOf path = majorFrom (path |> pathOnly |> S.split "/" |> V.fromList) 0
 
 @terminating
 majorFrom : Vector String -> Int -> String
@@ -285,8 +285,8 @@ observe l route major status headers retryAfter global now =
     else let wait =
                clampWait (if retryAfter > 0
                  then retryAfter
-                 else M.withDefault 1000 (M.andThen secondsText (header "Retry-After" headers)))
-             scope = M.withDefault "" (M.map S.toLower (header "X-RateLimit-Scope" headers))
+                 else headers |> header "Retry-After" |> M.andThen secondsText |> M.withDefault 1000)
+             scope = headers |> header "X-RateLimit-Scope" |> M.map S.toLower |> M.withDefault ""
              isGlobal =
                global or scope == "global" or M.map S.toLower (header "X-RateLimit-Global" headers) == Just "true"
          in if isGlobal and not (exempt route)

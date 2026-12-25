@@ -391,7 +391,7 @@ connectLoop run s resuming wait =
              Just more -> connectLoop more s resuming 0
              Nothing -> Ok ())
            else let target =
-                      if resuming and not (Run.named run) and not (trusted (G.Session.resumeUrl s))
+                      if resuming and not (Run.named run) and (s |> G.Session.resumeUrl |> trusted |> not)
                         then G.forgetResumeUrl s
                         else s
                 in case Ws.connectWith gatewayConfig (G.connectUrl target (Run.url run) resuming) of
@@ -438,7 +438,7 @@ sessionsAgain run
         let left = A.GatewayInfo.sessionsLeft g
         in if left > sessionReserve
           then Just { run | sessionsLeft = left }
-          else let wait = max 1000 (min 86400000 (A.GatewayInfo.resetAfter g))
+          else let wait = g |> A.GatewayInfo.resetAfter |> min 86400000 |> max 1000
                    l =
                      Log.warn "gateway: only ${left} sessions are left today; waiting ${wait / 1000} s for more"
                    w = sleep (min wait 60000)

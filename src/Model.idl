@@ -254,7 +254,7 @@ embedJson e =
       :: ("author", named "name" (Embed.author e))
       :: ("fields", if V.isEmpty (Embed.fields e)
         then Nothing
-        else Just (J.jArray (V.map fieldJson (Embed.fields e))))
+        else Just (e |> Embed.fields |> V.map fieldJson |> J.jArray))
       :: Nil)
 
 fieldOf : Json -> EmbedField
@@ -466,7 +466,7 @@ contentJson : Content -> Json
 contentJson c =
   object (
     ("content", string (Content.text c))
-      :: ("embeds", Just (J.jArray (V.map embedJson (Content.embeds c))))
+      :: ("embeds", Just (c |> Content.embeds |> V.map embedJson |> J.jArray))
       :: ("tts", if Content.tts c then boolean True else Nothing)
       :: ("flags", if Content.ephemeral c then integer ephemeralFlag else Nothing)
       :: ("allowed_mentions", if Content.pings c then Nothing else Just noPings)
