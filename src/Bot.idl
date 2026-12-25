@@ -301,9 +301,8 @@ alone body =
   handle body () with
     return x -> x
     abort m k ->
-      let
-        a = putErr "a thread of the bot gave up: "
-        b = putErr m
+      let a = putErr "a thread of the bot gave up: "
+          b = putErr m
       in putErr "\n"
 
 -- Connect `b` to the gateway and keep it there: `Ok ()` when a handler
@@ -311,39 +310,37 @@ alone body =
 @pub
 run : Bot -> Result Error () ! Eff
 run b =
-  let
-    r = restAt (Bot.api b) (Bot.token b)
-    ctx = C.detached r ""
-    named = Bot.gateway b != ""
-    found = if named then Ok (Bot.gateway b, 0 - 1) else urlOf (gatewayInfo ctx)
+  let r = restAt (Bot.api b) (Bot.token b)
+      ctx = C.detached r ""
+      named = Bot.gateway b != ""
+      found = if named then Ok (Bot.gateway b, 0 - 1) else urlOf (gatewayInfo ctx)
   in case found of
     Err e -> Err e
     Ok (url, left) ->
       if not named and not (trusted url)
         then Err (Gateway 0 "the API gave a gateway that is not wss:// on discord.gg: ${redact (Bot.token b) url}")
-        else let
-          events = Thread.newChannel ()
-          queued = Stm.newTVarIO 0
-          slots = Stm.newTVarIO (Bot.concurrency b)
-          pool = Thread.spawn (\u -> alone (\v -> dispatcher b events queued slots))
-          s = G.session (Bot.token b) (Bot.intents b) (Bot.shard b) (Bot.shards b)
-          start =
-            Run {
-              bot = b,
-              ctx = ctx,
-              url = url,
-              named = named,
-              registered = False,
-              failures = 0,
-              reachedAt = 0 - 1,
-              lastIdentify = 0 - identifyGap,
-              sessionsLeft = left,
-              events = events,
-              queued = queued
-            }
-          result = connectLoop start s False 0
-          finished = Thread.send events Nothing
-        in result
+        else let events = Thread.newChannel ()
+                 queued = Stm.newTVarIO 0
+                 slots = Stm.newTVarIO (Bot.concurrency b)
+                 pool = Thread.spawn (\u -> alone (\v -> dispatcher b events queued slots))
+                 s = G.session (Bot.token b) (Bot.intents b) (Bot.shard b) (Bot.shards b)
+                 start =
+                   Run {
+                     bot = b,
+                     ctx = ctx,
+                     url = url,
+                     named = named,
+                     registered = False,
+                     failures = 0,
+                     reachedAt = 0 - 1,
+                     lastIdentify = 0 - identifyGap,
+                     sessionsLeft = left,
+                     events = events,
+                     queued = queued
+                   }
+                 result = connectLoop start s False 0
+                 finished = Thread.send events Nothing
+             in result
 
 urlOf : Result Error (A.GatewayInfo) -> Result Error (String, Int)
 urlOf r =
@@ -363,8 +360,7 @@ trusted url =
   case Ws.parseUrl url of
     Err _ -> False
     Ok u ->
-      let
-        host = S.toLower (urlHost u)
+      let host = S.toLower (urlHost u)
       in urlSecure u and urlPort u == 443 and S.endsWith ".discord.gg" host and L.all hostChar (S.chars host)
 
 -- How long to wait after `failures` sessions in a row ended before READY:
@@ -380,54 +376,49 @@ backoff failures cap
 @terminating
 connectLoop : Run -> G.Session -> Bool -> Int -> Result Error () ! Eff
 connectLoop run s resuming wait =
-  let
-    b = Run.bot run
-    back = backoff (Run.failures run) (Timing.maxBackoff (Bot.timing b))
-    -- A random part on every reconnect: a second at most after a session that
-    -- went well, up to half the backoff after one that did not.
-    spread = between 0 (if back == 0 then 1000 else back / 2 + 1)
-    first = Run.lastIdentify run == 0 - identifyGap and Run.failures run == 0 and wait == 0
-    w = if first then () else sleep (wait + back + spread)
+  let b = Run.bot run
+      back = backoff (Run.failures run) (Timing.maxBackoff (Bot.timing b))
+      -- A random part on every reconnect: a second at most after a session that
+      -- went well, up to half the backoff after one that did not.
+      spread = between 0 (if back == 0 then 1000 else back / 2 + 1)
+      first = Run.lastIdentify run == 0 - identifyGap and Run.failures run == 0 and wait == 0
+      w = if first then () else sleep (wait + back + spread)
   in if stopped (Run.ctx run)
     then Ok ()
-    else let
-      identifying = not (resuming and G.canResume s)
-    in if identifying and Run.sessionsLeft run >= 0 and Run.sessionsLeft run <= sessionReserve
-      then (case sessionsAgain run of
-        Just more -> connectLoop more s resuming 0
-        Nothing -> Ok ())
-      else let
-        target =
-          if resuming and not (Run.named run) and (s |> G.Session.resumeUrl |> trusted |> not)
-            then G.forgetResumeUrl s
-            else s
-      in case Ws.connectWith gatewayConfig (G.connectUrl target (Run.url run) resuming) of
-        Err e ->
-          let
-            u = Log.warn "gateway: cannot connect: ${redact (Bot.token b) (Ws.errorMessage e)}"
-          in connectLoop { run | failures = Run.failures run + 1 } s resuming 0
-        Ok ws ->
-          let
-            u =
-              Log.info (if identifying
-                then "gateway: connected, to identify"
-                else "gateway: connected, to resume")
-            counted = { run | reachedAt = 0 - 1 }
-            beat =
-              Beat {
-                task = Nothing,
-                ticks = Stm.newTVarIO 0,
-                seen = 0,
-                minuteStart = clock (),
-                sent = 0,
-                helloBy = clock () + Timing.helloTimeout (Bot.timing b)
-              }
-          in case connection counted s ws beat of
-            Again next s2 resume wait2 ->
-              let
-                fails = if steady next then 0 else Run.failures next + 1
-              in connectLoop { next | failures = fails } s2 resume wait2
-            Finish next result -> result
+    else let identifying = not (resuming and G.canResume s)
+         in if identifying and Run.sessionsLeft run >= 0 and Run.sessionsLeft run <= sessionReserve
+           then (case sessionsAgain run of
+             Just more -> connectLoop more s resuming 0
+             Nothing -> Ok ())
+           else let target =
+                      if resuming and not (Run.named run) and (s |> G.Session.resumeUrl |> trusted |> not)
+                        then G.forgetResumeUrl s
+                        else s
+                in case Ws.connectWith gatewayConfig (G.connectUrl target (Run.url run) resuming) of
+                  Err e ->
+                    let u =
+                          Log.warn "gateway: cannot connect: ${redact (Bot.token b) (Ws.errorMessage e)}"
+                    in connectLoop { run | failures = Run.failures run + 1 } s resuming 0
+                  Ok ws ->
+                    let u =
+                          Log.info (if identifying
+                            then "gateway: connected, to identify"
+                            else "gateway: connected, to resume")
+                        counted = { run | reachedAt = 0 - 1 }
+                        beat =
+                          Beat {
+                            task = Nothing,
+                            ticks = Stm.newTVarIO 0,
+                            seen = 0,
+                            minuteStart = clock (),
+                            sent = 0,
+                            helloBy = clock () + Timing.helloTimeout (Bot.timing b)
+                          }
+                    in case connection counted s ws beat of
+                      Again next s2 resume wait2 ->
+                        let fails = if steady next then 0 else Run.failures next + 1
+                        in connectLoop { next | failures = fails } s2 resume wait2
+                      Finish next result -> result
 
 -- Whether the connection that just ended went well: it reached READY or
 -- RESUMED, and lasted `steadyAfter` after.
@@ -444,20 +435,17 @@ sessionsAgain run
   | otherwise =
     case gatewayInfo (Run.ctx run) of
       Ok g ->
-        let
-          left = A.GatewayInfo.sessionsLeft g
+        let left = A.GatewayInfo.sessionsLeft g
         in if left > sessionReserve
           then Just { run | sessionsLeft = left }
-          else let
-            wait = g |> A.GatewayInfo.resetAfter |> min 86400000 |> max 1000
-            l =
-              Log.warn "gateway: only ${left} sessions are left today; waiting ${wait / 1000} s for more"
-            w = sleep (min wait 60000)
-          in sessionsAgain run
+          else let wait = g |> A.GatewayInfo.resetAfter |> min 86400000 |> max 1000
+                   l =
+                     Log.warn "gateway: only ${left} sessions are left today; waiting ${wait / 1000} s for more"
+                   w = sleep (min wait 60000)
+               in sessionsAgain run
       Err e ->
-        let
-          l = Log.warn "gateway: cannot ask how many sessions are left: ${errorMessage e}"
-          w = sleep 60000
+        let l = Log.warn "gateway: cannot ask how many sessions are left: ${errorMessage e}"
+            w = sleep 60000
         in sessionsAgain run
 
 -- One connection, until it ends.
@@ -465,19 +453,17 @@ sessionsAgain run
 connection : Run -> G.Session -> Socket -> Beat -> Next ! Eff
 connection run s ws beat
   | stopped (Run.ctx run) =
-    let
-      u = stopBeat beat
-      c = Ws.close ws 1000 "stopping"
-      l = Log.info "gateway: stopped"
+    let u = stopBeat beat
+        c = Ws.close ws 1000 "stopping"
+        l = Log.info "gateway: stopped"
     in Finish run (Ok ())
   | M.isNothing (Beat.task beat) and clock () > Beat.helloBy beat =
-    let
-      c = Ws.close ws 4000 "no HELLO"
-      l = Log.warn "gateway: no HELLO in ${Timing.helloTimeout (Bot.timing b)} ms; connecting again"
+    let c = Ws.close ws 4000 "no HELLO"
+        l =
+          Log.warn "gateway: no HELLO in ${Timing.helloTimeout (Bot.timing b)} ms; connecting again"
     in Again run s (G.canResume s) 0
   | otherwise =
-    let
-      ticks = Stm.readTVarIO (Beat.ticks beat)
+    let ticks = Stm.readTVarIO (Beat.ticks beat)
     in if ticks > Beat.seen beat
       then apply run s ws { beat | seen = ticks } G.Input.Beat
       else case flush (Run.ctx run) ws (minute beat) of
@@ -499,18 +485,16 @@ connection run s ws beat
 -- The beat with its count of sends begun again, if a minute has passed.
 minute : Beat -> Beat ! Eff
 minute beat =
-  let
-    now = clock ()
+  let now = clock ()
   in if now - Beat.minuteStart beat >= 60000 then { beat | minuteStart = now, sent = 0 } else beat
 
 -- Send what handlers asked to, in order, as many as the minute has room
 -- for; the rest wait in the outbox.
 flush : Context -> Socket -> Beat -> Result String Beat ! Eff
 flush ctx ws beat =
-  let
-    room = sendsPerMinute - Beat.sent beat
-    q = C.outboxOf ctx
-    queued = if room <= 0 then V.empty else Stm.atomically (\u -> takeSome q room)
+  let room = sendsPerMinute - Beat.sent beat
+      q = C.outboxOf ctx
+      queued = if room <= 0 then V.empty else Stm.atomically (\u -> takeSome q room)
   in V.foldl (\sent text -> sendOne ws sent text) (Ok beat) queued
 
 sendOne : Socket -> Result String Beat -> String -> Result String Beat ! Eff
@@ -524,8 +508,7 @@ sendOne ws sent text =
 
 takeSome : TVar (Vector String) -> Int -> Vector String ! Stm
 takeSome q n =
-  let
-    xs = Stm.readTVar q
+  let xs = Stm.readTVar q
   in if V.isEmpty xs then V.empty else let w = Stm.writeTVar q (V.drop xs n) in V.take xs n
 
 -- `input`, through the state machine, and its actions carried out.
@@ -536,8 +519,7 @@ apply run s ws beat input =
 @terminating
 perform : Run -> G.Session -> Socket -> Beat -> Vector G.Action -> Int -> Next ! Eff
 perform run s ws beat actions i =
-  let
-    b = Run.bot run
+  let b = Run.bot run
   in case V.get actions i of
     Nothing -> connection run s ws beat
     Just (G.Action.Send text) ->
@@ -546,51 +528,45 @@ perform run s ws beat actions i =
         Err e -> let u = stopBeat beat in Again run s (G.canResume s) 0)
     Just (G.Action.Identify text) ->
       -- At least `identifyGap` after the last, timed from when each went.
-      (let
-        gap = Run.lastIdentify run + identifyGap - clock ()
-        w = if gap > 0 then sleep gap else ()
-      in case Ws.sendText ws text of
-        Ok _ ->
-          let
-            left =
-              if Run.sessionsLeft run > 0 then Run.sessionsLeft run - 1 else Run.sessionsLeft run
-            counted = { run | lastIdentify = clock (), sessionsLeft = left }
-          in perform counted s ws { beat | sent = Beat.sent beat + 1 } actions (i + 1)
-        Err e -> let u = stopBeat beat in Again { run | lastIdentify = clock () } s False 0)
+      (let gap = Run.lastIdentify run + identifyGap - clock ()
+           w = if gap > 0 then sleep gap else ()
+       in case Ws.sendText ws text of
+         Ok _ ->
+           let left =
+                 if Run.sessionsLeft run > 0 then Run.sessionsLeft run - 1 else Run.sessionsLeft run
+               counted = { run | lastIdentify = clock (), sessionsLeft = left }
+           in perform counted s ws { beat | sent = Beat.sent beat + 1 } actions (i + 1)
+         Err e -> let u = stopBeat beat in Again { run | lastIdentify = clock () } s False 0)
     Just (G.Action.StartHeartbeat interval) ->
-      (let
-        u = stopBeat beat
-        first = G.firstBeat interval (intToFloat (between 0 1000) / 1000.0)
-        ticks = Beat.ticks beat
-        task = Thread.spawn (\v -> alone (\w -> heartbeats ticks first interval))
-      in perform run s ws { beat | task = Just task } actions (i + 1))
+      (let u = stopBeat beat
+           first = G.firstBeat interval (intToFloat (between 0 1000) / 1000.0)
+           ticks = Beat.ticks beat
+           task = Thread.spawn (\v -> alone (\w -> heartbeats ticks first interval))
+       in perform run s ws { beat | task = Just task } actions (i + 1))
     Just (G.Action.Emit t d) -> perform (emit run (eventOf t d)) s ws beat actions (i + 1)
     Just (G.Action.Reconnect resume wait) ->
-      (let
-        u = stopBeat beat
-        c = Ws.close ws 4000 "reconnecting"
-        jitter = Timing.jitter (Bot.timing b)
-        extra = if wait > 0 and jitter > 0 then between 0 jitter else 0
-        l =
-          Log.info (if resume
-            then "gateway: reconnecting, to resume"
-            else "gateway: reconnecting, for a new session")
-      in Again run s resume (wait + extra))
+      (let u = stopBeat beat
+           c = Ws.close ws 4000 "reconnecting"
+           jitter = Timing.jitter (Bot.timing b)
+           extra = if wait > 0 and jitter > 0 then between 0 jitter else 0
+           l =
+             Log.info (if resume
+               then "gateway: reconnecting, to resume"
+               else "gateway: reconnecting, for a new session")
+       in Again run s resume (wait + extra))
     Just (G.Action.Stop code why) ->
-      (let
-        u = stopBeat beat
-        c = Ws.abort ws
-        l = Log.error "gateway: ${why}"
-      in Finish run (Err (Gateway code why)))
+      (let u = stopBeat beat
+           c = Ws.abort ws
+           l = Log.error "gateway: ${why}"
+       in Finish run (Err (Gateway code why)))
 
 -- The heartbeat's thread: a beat after `first` milliseconds, then one every
 -- `interval`, each counted in `ticks` for the loop to see.
 @terminating
 heartbeats : TVar Int -> Int -> Int -> () ! Eff
 heartbeats ticks first interval =
-  let
-    w = sleep first
-    t = Stm.atomically (\u -> Stm.modifyTVar ticks (\n -> n + 1))
+  let w = sleep first
+      t = Stm.atomically (\u -> Stm.modifyTVar ticks (\n -> n + 1))
   in heartbeats ticks (max 50 interval) (max 50 interval)
 
 stopBeat : Beat -> () ! Eff
@@ -604,30 +580,29 @@ stopBeat beat =
 -- the first time, registers the commands.
 emit : Run -> Event -> Run ! Eff
 emit run0 e =
-  let
-    run =
-      case e of
-        Ready r ->
-          let
-            ctx = withApplication (ReadyInfo.applicationId r) (Run.ctx run0)
-            l = Log.info "gateway: ready as ${Model.User.username (ReadyInfo.user r)}"
-            ready = { run0 | ctx = ctx, reachedAt = clock () }
-          in if Run.registered run0 then ready else { (registerCommands ready) | registered = True }
-        Resumed -> let l = Log.info "gateway: resumed" in { run0 | reachedAt = clock () }
-        _ -> run0
-    queued = Run.queued run
-    room = Stm.atomically (\u -> enqueue queued)
-    sent =
-      if room
-        then Thread.send (Run.events run) (Just (Run.ctx run, e))
-        else Log.warn "gateway: ${maxQueued} events are waiting for handlers; dropped a ${eventName e}"
+  let run =
+        case e of
+          Ready r ->
+            let ctx = withApplication (ReadyInfo.applicationId r) (Run.ctx run0)
+                l = Log.info "gateway: ready as ${Model.User.username (ReadyInfo.user r)}"
+                ready = { run0 | ctx = ctx, reachedAt = clock () }
+            in if Run.registered run0
+              then ready
+              else { (registerCommands ready) | registered = True }
+          Resumed -> let l = Log.info "gateway: resumed" in { run0 | reachedAt = clock () }
+          _ -> run0
+      queued = Run.queued run
+      room = Stm.atomically (\u -> enqueue queued)
+      sent =
+        if room
+          then Thread.send (Run.events run) (Just (Run.ctx run, e))
+          else Log.warn "gateway: ${maxQueued} events are waiting for handlers; dropped a ${eventName e}"
   in run
 
 -- A place in the queue, if there are fewer than `maxQueued` waiting.
 enqueue : TVar Int -> Bool ! Stm
 enqueue queued =
-  let
-    n = Stm.readTVar queued
+  let n = Stm.readTVar queued
   in if n >= maxQueued then False else let w = Stm.writeTVar queued (n + 1) in True
 
 -- The thread that hands events to handlers: each on a thread of its own,
@@ -639,53 +614,48 @@ dispatcher b events queued slots =
   case Thread.receive events of
     Nothing -> ()
     Just (ctx, e) ->
-      let
-        out = Stm.atomically (\u -> Stm.modifyTVar queued (\n -> n - 1))
-        taken = Stm.atomically (\u -> takeSlot slots)
-        t =
-          Thread.spawn (\u ->
-            let
-              ran = alone (\v -> deliver b ctx e)
-            in Stm.atomically (\w -> Stm.modifyTVar slots (\n -> n + 1)))
+      let out = Stm.atomically (\u -> Stm.modifyTVar queued (\n -> n - 1))
+          taken = Stm.atomically (\u -> takeSlot slots)
+          t =
+            Thread.spawn (\u ->
+              let ran = alone (\v -> deliver b ctx e)
+              in Stm.atomically (\w -> Stm.modifyTVar slots (\n -> n + 1)))
       in dispatcher b events queued slots
 
 takeSlot : TVar Int -> () ! Stm
 takeSlot slots =
-  let
-    n = Stm.readTVar slots
-    c = Stm.check (n > 0)
+  let n = Stm.readTVar slots
+      c = Stm.check (n > 0)
   in Stm.writeTVar slots (n - 1)
 
 -- An event to the bot's commands, if it is one of theirs, and to its
 -- handler -- unless a command ran it and the handler is a record's.
 deliver : Bot -> Context -> Event -> () ! Eff
 deliver b ctx e =
-  let
-    ran =
-      case e of
-        InteractionCreate i -> if Model.isCommand i then dispatch (Bot.commands b) ctx i else False
-        _ -> False
+  let ran =
+        case e of
+          InteractionCreate i ->
+            if Model.isCommand i then dispatch (Bot.commands b) ctx i else False
+          _ -> False
   in if ran and Bot.skipCommanded b then () else Bot.handler b ctx e
 
 -- Register the bot's commands, on a thread of its own.
 registerCommands : Run -> Run ! Eff
 registerCommands run =
-  let
-    b = Run.bot run
-    ctx = Run.ctx run
-    body = V.map commandJson (Bot.commands b)
-    place = Bot.register b
-    t = Thread.spawn (\u -> alone (\v -> registerNow place ctx body))
+  let b = Run.bot run
+      ctx = Run.ctx run
+      body = V.map commandJson (Bot.commands b)
+      place = Bot.register b
+      t = Thread.spawn (\u -> alone (\v -> registerNow place ctx body))
   in run
 
 registerNow : Registration -> Context -> Vector Json -> () ! Eff
 registerNow place ctx body =
-  let
-    r =
-      case place of
-        Registration.Globally -> Just (putGlobalCommands ctx (applicationOf ctx) body)
-        Registration.InGuild g -> Just (putGuildCommands ctx (applicationOf ctx) g body)
-        Registration.Nowhere -> Nothing
+  let r =
+        case place of
+          Registration.Globally -> Just (putGlobalCommands ctx (applicationOf ctx) body)
+          Registration.InGuild g -> Just (putGuildCommands ctx (applicationOf ctx) g body)
+          Registration.Nowhere -> Nothing
   in case r of
     Just (Ok _) -> Log.info "commands: registered ${V.len body}"
     Just (Err e) -> Log.error "commands: not registered: ${errorMessage e}"

@@ -131,9 +131,8 @@ fresh =
 @pub
 routeOf : String -> String -> String
 routeOf method path =
-  let
-    segs = path |> pathOnly |> S.split "/" |> V.fromList
-    kept = V.map (\i -> segment segs i) (V.range 0 (V.len segs))
+  let segs = path |> pathOnly |> S.split "/" |> V.fromList
+      kept = V.map (\i -> segment segs i) (V.range 0 (V.len segs))
   in "${method} ${S.join "/" (V.toList kept)}"
 
 pathOnly : String -> String
@@ -168,9 +167,8 @@ majorFrom : Vector String -> Int -> String
 majorFrom segs i
   | i + 1 >= V.len segs = ""
   | otherwise =
-    let
-      s = V.getOr "" segs i
-      id = V.getOr "" segs (i + 1)
+    let s = V.getOr "" segs i
+        id = V.getOr "" segs (i + 1)
     in if s == "webhooks"
       then (case V.get segs (i + 2) of
         Just t -> "webhooks/${id}/${showInt (hash t)}"
@@ -205,8 +203,7 @@ acquire l0 route major now
   | not free and now < l.globalUntil = (clampWait (l.globalUntil - now), l)
   | not free and l.windowCount >= l.perSecond = (clampWait (l.windowStart + 1000 - now), l)
   | otherwise =
-    let
-      counted = if free then l else { l | windowCount = l.windowCount + 1 }
+    let counted = if free then l else { l | windowCount = l.windowCount + 1 }
     in case H.lookup key l.buckets of
       Just b
         | now >= b.resetAt -> refill counted key b now
@@ -246,10 +243,9 @@ secondsText t
     Nothing
   | S.byteLength whole > 6 = Just maxWait
   | otherwise =
-    let
-      w = M.withDefault 0 (S.toInt whole)
-      frac = M.withDefault 0 (S.toInt (S.take (rest ++ "000") 3))
-      up = if L.any (\c -> c != '0') (S.chars (S.drop rest 3)) then 1 else 0
+    let w = M.withDefault 0 (S.toInt whole)
+        frac = M.withDefault 0 (S.toInt (S.take (rest ++ "000") 3))
+        up = if L.any (\c -> c != '0') (S.chars (S.drop rest 3)) then 1 else 0
     in Just (clampWait (w * 1000 + frac + up))
   where
     s = S.trim t
@@ -276,30 +272,27 @@ observe
   -> Int
   -> Limits
 observe l route major status headers retryAfter global now =
-  let
-    named =
-      case header "X-RateLimit-Bucket" headers of
-        Just name -> { l | routes = H.insert route name l.routes }
-        Nothing -> l
-    kept = prune named now
-    key = bucketKey kept route major
-    limit = M.withDefault 0 (intHeader "X-RateLimit-Limit" headers)
-    updated = told kept key limit headers now
+  let named =
+        case header "X-RateLimit-Bucket" headers of
+          Just name -> { l | routes = H.insert route name l.routes }
+          Nothing -> l
+      kept = prune named now
+      key = bucketKey kept route major
+      limit = M.withDefault 0 (intHeader "X-RateLimit-Limit" headers)
+      updated = told kept key limit headers now
   in if status != 429
     then updated
-    else let
-      wait =
-        clampWait (if retryAfter > 0
-          then retryAfter
-          else headers |> header "Retry-After" |> M.andThen secondsText |> M.withDefault 1000)
-      scope = headers |> header "X-RateLimit-Scope" |> M.map S.toLower |> M.withDefault ""
-      isGlobal =
-        global or scope == "global" or M.map S.toLower (header "X-RateLimit-Global" headers) == Just "true"
-    in if isGlobal and not (exempt route)
-      then { updated | globalUntil = max updated.globalUntil (now + wait) }
-      else let
-        b = Bucket { remaining = 0, resetAt = now + wait, limit = limit, span = wait }
-      in { updated | buckets = H.insert key b updated.buckets }
+    else let wait =
+               clampWait (if retryAfter > 0
+                 then retryAfter
+                 else headers |> header "Retry-After" |> M.andThen secondsText |> M.withDefault 1000)
+             scope = headers |> header "X-RateLimit-Scope" |> M.map S.toLower |> M.withDefault ""
+             isGlobal =
+               global or scope == "global" or M.map S.toLower (header "X-RateLimit-Global" headers) == Just "true"
+         in if isGlobal and not (exempt route)
+           then { updated | globalUntil = max updated.globalUntil (now + wait) }
+           else let b = Bucket { remaining = 0, resetAt = now + wait, limit = limit, span = wait }
+                in { updated | buckets = H.insert key b updated.buckets }
 
 -- What `X-RateLimit-Remaining` and `X-RateLimit-Reset-After` say of a
 -- bucket.
@@ -307,8 +300,7 @@ told : Limits -> String -> Int -> Vector (String, String) -> Int -> Limits
 told l key limit headers now =
   case (intHeader "X-RateLimit-Remaining" headers, M.andThen secondsText (header "X-RateLimit-Reset-After" headers)) of
     (Just left, Just after) ->
-      let
-        b = Bucket { remaining = max 0 left, resetAt = now + after, limit = limit, span = after }
+      let b = Bucket { remaining = max 0 left, resetAt = now + after, limit = limit, span = after }
       in { l | buckets = H.insert key b l.buckets }
     _ -> l
 

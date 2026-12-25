@@ -29,16 +29,15 @@ embedSummary x = (Embed.title x, (Embed.color x, V.len (Embed.fields x)))
 @test
 aMessage : () -> () ! Eff
 aMessage u =
-  let
-    m = messageOf messageJson
-    a =
-      assertEq (Message.id m, (Message.channelId m, Message.guildId m)) ("10", ("20", Just "30")) "ids"
-    b = assertEq (Message.content m) "hi <@40>" "content"
-    c =
-      assertEq (displayName (Message.author m), User.username (Message.author m)) ("Ann", "ann") "author"
-    d = assertEq (V.map (\x -> User.id x) (Message.mentions m)) (V.singleton "40") "mentions"
-    e = assertEq (Message.replyTo m) (Just "9") "a reply"
-    f = assertEq (V.map embedSummary (Message.embeds m)) (V.singleton ("T", (255, 1))) "embeds"
+  let m = messageOf messageJson
+      a =
+        assertEq (Message.id m, (Message.channelId m, Message.guildId m)) ("10", ("20", Just "30")) "ids"
+      b = assertEq (Message.content m) "hi <@40>" "content"
+      c =
+        assertEq (displayName (Message.author m), User.username (Message.author m)) ("Ann", "ann") "author"
+      d = assertEq (V.map (\x -> User.id x) (Message.mentions m)) (V.singleton "40") "mentions"
+      e = assertEq (Message.replyTo m) (Just "9") "a reply"
+      f = assertEq (V.map embedSummary (Message.embeds m)) (V.singleton ("T", (255, 1))) "embeds"
   in assertEq (J.get "some_new_field" (Message.raw m)) (Just (J.jInt 1)) "what it does not name, in raw"
 
 isMessage : Event -> Bool
@@ -50,10 +49,9 @@ isMessage e =
 @test
 anEventByName : () -> () ! Eff
 anEventByName u =
-  let
-    a = assertTrue (isMessage (eventOf "MESSAGE_CREATE" messageJson)) "a message"
-    b =
-      assertEq (eventOf "MESSAGE_DELETE" messageJson) (MessageDelete "10" "20" (Just "30")) "a deletion"
+  let a = assertTrue (isMessage (eventOf "MESSAGE_CREATE" messageJson)) "a message"
+      b =
+        assertEq (eventOf "MESSAGE_DELETE" messageJson) (MessageDelete "10" "20" (Just "30")) "a deletion"
   in assertEq (eventOf "TYPING_START" (J.jObject V.empty)) (Other "TYPING_START" (J.jObject V.empty)) "anything else"
 
 path : List String -> Json -> Maybe Json
@@ -62,18 +60,19 @@ path keys j = J.path (V.fromList keys) j
 @test
 contentAsSent : () -> () ! Eff
 contentAsSent u =
-  let
-    c =
-      replyingTo "9" (withEmbed (withField "a" "b" False (withColor 5763719 (withTitle "T" embed))) (text "pong"))
-    j = contentJson c
-    a = assertEq (J.get "content" j) (Just (J.jString "pong")) "the text"
-    b =
-      assertEq (path ("message_reference" :: "message_id" :: Nil) j) (Just (J.jString "9")) "the reply"
-    d =
-      assertEq (path ("allowed_mentions" :: "parse" :: Nil) j) (Just (J.jArray V.empty)) "pinging no one"
-    e = assertEq (J.get "flags" j) Nothing "not ephemeral"
-    f = assertEq (J.get "flags" (contentJson (ephemeral (text "x")))) (Just (J.jInt 64)) "ephemeral"
-    g = assertEq (text "x" |> pinging |> contentJson |> J.get "allowed_mentions") Nothing "pinging"
+  let c =
+        replyingTo "9" (withEmbed (withField "a" "b" False (withColor 5763719 (withTitle "T" embed))) (text "pong"))
+      j = contentJson c
+      a = assertEq (J.get "content" j) (Just (J.jString "pong")) "the text"
+      b =
+        assertEq (path ("message_reference" :: "message_id" :: Nil) j) (Just (J.jString "9")) "the reply"
+      d =
+        assertEq (path ("allowed_mentions" :: "parse" :: Nil) j) (Just (J.jArray V.empty)) "pinging no one"
+      e = assertEq (J.get "flags" j) Nothing "not ephemeral"
+      f =
+        assertEq (J.get "flags" (contentJson (ephemeral (text "x")))) (Just (J.jInt 64)) "ephemeral"
+      g =
+        assertEq (text "x" |> pinging |> contentJson |> J.get "allowed_mentions") Nothing "pinging"
   in assertEq (J.render (embedJson (withField "a" "b" False (withColor 5763719 (withTitle "T" embed))))) "{\"title\":\"T\",\"color\":5763719,\"fields\":[{\"name\":\"a\",\"value\":\"b\",\"inline\":false}]}" "an embed"
 
 echo : Command
@@ -95,16 +94,15 @@ used =
 @test
 anInteractionsArguments : () -> () ! Eff
 anInteractionsArguments u =
-  let
-    i = interactionOf used
-    a =
-      assertEq (Interaction.kind i, (Interaction.name i, (User.id (Interaction.user i), Interaction.guildId i))) (InteractionKind.Command, ("echo", ("5", Just "4"))) "the interaction"
-    args = argsOf echo i
-    b = assertEq (argText "text" args) (Just "hello") "a string"
-    c = assertEq (argInt "times" args) (Just 2) "an integer"
-    d = assertEq (argId "to" args) (Just "77") "a user"
-    e = assertEq (argText "times" args) Nothing "not a string"
-    f = assertEq (argText "extra" args) Nothing "not declared"
+  let i = interactionOf used
+      a =
+        assertEq (Interaction.kind i, (Interaction.name i, (User.id (Interaction.user i), Interaction.guildId i))) (InteractionKind.Command, ("echo", ("5", Just "4"))) "the interaction"
+      args = argsOf echo i
+      b = assertEq (argText "text" args) (Just "hello") "a string"
+      c = assertEq (argInt "times" args) (Just 2) "an integer"
+      d = assertEq (argId "to" args) (Just "77") "a user"
+      e = assertEq (argText "times" args) Nothing "not a string"
+      f = assertEq (argText "extra" args) Nothing "not declared"
   in assertTrue (V.len args == 3) "three"
 
 @test
