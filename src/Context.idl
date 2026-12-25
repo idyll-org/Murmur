@@ -69,9 +69,8 @@ stopped ctx = Stm.readTVarIO ctx.stopping
 @pub
 sendGateway : Context -> Int -> Json -> () ! Eff
 sendGateway ctx op d =
-  let
-    text = J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil)))
-    q = ctx.outbox
+  let text = J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil)))
+      q = ctx.outbox
   in Stm.atomically (\u -> Stm.modifyTVar q (\xs -> V.pushBack xs text))
 
 -- Set the bot's presence: `status` is "online", "idle", "dnd" or
@@ -79,9 +78,8 @@ sendGateway ctx op d =
 @pub
 setPresence : Context -> String -> String -> () ! Eff
 setPresence ctx status playing =
-  let
-    activities =
-      if playing == ""
-        then V.empty
-        else V.singleton (J.jObject (V.fromList (("name", J.jString playing) :: ("type", J.jInt 0) :: Nil)))
+  let activities =
+        if playing == ""
+          then V.empty
+          else V.singleton (J.jObject (V.fromList (("name", J.jString playing) :: ("type", J.jInt 0) :: Nil)))
   in sendGateway ctx 3 (J.jObject (V.fromList (("since", J.jNull ()) :: ("activities", J.jArray activities) :: ("status", J.jString status) :: ("afk", J.jBool False) :: Nil)))
