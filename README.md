@@ -14,28 +14,37 @@ ping : Command
 ping = slash "ping" "Answers pong" (\ctx i args -> let r = respond ctx i (text "pong") in ())
 
 echo : Command
-echo = withOption (required (stringOption "text" "What to say")) (slash "echo" "Says it back" (\ctx i args -> say ctx i (argText "text" args)))
+echo =
+  slash "echo" "Says it back" (\ctx i args -> say ctx i (argText "text" args))
+    |> withOption (required (stringOption "text" "What to say"))
 
 say : Context -> Interaction -> Maybe String -> () ! Eff
 say ctx i what =
-  let d = defer ctx i False in
-  let words = case what of
-                Just w -> w
-                Nothing -> "nothing"
-  in
-  let f = followUp ctx i (text "you said: ${words}") in
-  ()
+  let d = defer ctx i False
+      words =
+        case what of
+          Just w -> w
+          Nothing -> "nothing"
+      f = followUp ctx i (text "you said: ${words}")
+  in ()
 
 onMessage : Context -> Message -> () ! Eff
-onMessage ctx m = if Message.content m == "!ping" then let r = reply ctx m (text "pong") in () else ()
+onMessage ctx m
+  | m.content == "!ping" = let r = reply ctx m (text "pong") in ()
+  | otherwise = ()
 
 main : () -> () ! Eff
 main u =
   case getEnv "DISCORD_TOKEN" of
     Nothing -> putStrLn "set DISCORD_TOKEN"
     Just t ->
-      let b = withHandlers { handlers | message = onMessage } (withCommands (V.fromList (ping :: echo :: Nil)) (withIntents (V.fromList (Guilds :: GuildMessages :: MessageContent :: Nil)) (bot t))) in
-      case run (registerGlobally b) of
+      let b =
+            bot t
+              |> withIntents (V.fromList #[Guilds, GuildMessages, MessageContent])
+              |> withCommands (V.fromList #[ping, echo])
+              |> withHandlers { handlers | message = onMessage }
+              |> registerGlobally
+      in case run b of
         Ok _ -> putStrLn "stopped"
         Err e -> putStrLn (errorMessage e)
 ```
@@ -45,10 +54,9 @@ token.
 
 ## Requirements
 
-Murmur uses `Std.Net`, `Std.Tls` and `Std.Http`, which come with
-[Idyll PR #87](https://github.com/idyll-org/Idyll/pull/87). Until it is merged
-and released, the released `idyll` does not have them, and this package does
-not build with it: build Idyll from that branch.
+Murmur uses `Std.Net`, `Std.Tls` and `Std.Http`, which Idyll v0.1.0-alpha does
+not have. Until 0.1.0 is released, use a nightly build:
+`idyllup install nightly`.
 
 ## A bot
 
@@ -58,10 +66,10 @@ commands -- are `Vector`s (`Std.Collections.Vector`).
 
 | | |
 |---|---|
-| `withIntents (V.fromList (Guilds :: …))` | which events Discord sends. `GuildMembers`, `GuildPresences` and `MessageContent` are privileged: switch them on in the Developer Portal too |
+| `withIntents (V.fromList #[Guilds, …])` | which events Discord sends. `GuildMembers`, `GuildPresences` and `MessageContent` are privileged: switch them on in the Developer Portal too |
 | `on handler` | one function, `Context -> Event -> () ! Eff`, for every event -- interactions a command ran among them |
 | `withHandlers { handlers \| message = …, ready = … }` | a record of handlers, one per kind: `ready`, `message`, `interaction` (only those no command ran), `other` |
-| `withCommands (V.fromList (ping :: echo :: Nil))` | slash commands, dispatched to by name |
+| `withCommands (V.fromList #[ping, echo])` | slash commands, dispatched to by name |
 | `registerGlobally`, `registerIn guild` | register the commands when READY: globally, or in one guild, where they show at once |
 | `withShard id count` | one shard of several |
 | `withConcurrency n` | at most `n` events' handlers at once (16 unless set) |
@@ -73,10 +81,9 @@ An `Event` is `Ready`, `Resumed`, `MessageCreate`, `MessageUpdate`,
 including any Discord adds later. Each model keeps the JSON it was read from
 as `raw`, for the fields it does not name.
 
-The models share field names -- `id`, `raw`, `name`, `author`… -- so where
-more than one of them is in scope a field is read with its record's name:
-`Message.content m`, `User.username (Message.author m)`,
-`Interaction.id i`. Where only one is, `m.content` does.
+The models share field names -- `id`, `raw`, `name`, `author`… -- so `m.id`
+needs the type of `m` to be known, as a signature makes it. Where it is not,
+name the record: `Message.id m`.
 
 Each event's handlers run on a thread of their own, at most
 `withConcurrency` at once, with at most a thousand events waiting (more are
@@ -93,12 +100,26 @@ error; the bot goes on.
 A command is a value: `slash name description run`, with options.
 
 ```idris
+use Std.Json as J
+
+sides : Opt
+sides =
+  integerOption "sides" "How many sides"
+    |> required
+    |> choice "six" (J.jInt 6)
+    |> choice "twenty" (J.jInt 20)
+
 roll : Command
 roll =
-  withOption (userOption "for" "Who for")
-    (withOption (choice "twenty" (J.jInt 20) (choice "six" (J.jInt 6) (required (integerOption "sides" "How many sides"))))
-      (slash "roll" "Rolls dice" rollDice))
+  slash "roll" "Rolls dice" rollDice
+    |> withOption sides
+    |> withOption (userOption "for" "Who for")
 ```
+
+There is an option for each kind Discord has: `stringOption`, `integerOption`,
+`numberOption`, `booleanOption`, `userOption`, `channelOption`, `roleOption`,
+`mentionableOption` and `attachmentOption`. Those that are `required` have to
+come before the others.
 
 `commandJson` is what Discord registers, and the same value dispatches: when
 an interaction for `roll` arrives, `rollDice ctx interaction args` runs, its
