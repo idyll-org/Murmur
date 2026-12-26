@@ -227,8 +227,10 @@ encodeReason h
 percentEncode : String -> String
 percentEncode s =
   let b = stringToBytes s
-  in S.concatAll (V.toList (V.map (\i ->
-    escapeByte (toInt (arrayGetOr (toUInt8 0) b i))) (V.range 0 (arrayLen b))))
+  in V.range 0 (arrayLen b)
+    |> V.map (\i -> escapeByte (toInt (arrayGetOr (toUInt8 0) b i)))
+    |> V.toList
+    |> S.concatAll
 
 escapeByte : Int -> String
 escapeByte c
