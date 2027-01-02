@@ -12,5 +12,5 @@ tree = "fed5a882b56cc97dbe5882592f192ad03654ca14"
 [[package]]
 name = "WebSocket"
 source = "git+https://github.com/idyll-org/WebSocket?branch=main"
-rev = "ef31c6b05e99435acfd866bbaf8866f9b4f44b60"
-tree = "173eb1e4cabfa5ad270b278659def5f9c82efe34"
+rev = "ee30e840646ee3dc4d16c389f98dbc8427b2852e"
+tree = "c07015319132d87b91bc95ad7d07f361ec71215b"

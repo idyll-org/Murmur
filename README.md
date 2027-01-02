@@ -36,7 +36,7 @@ onMessage ctx m
 main : () -> () ! Eff
 main u =
   case getEnv "DISCORD_TOKEN" of
-    Nothing -> putStrLn "set DISCORD_TOKEN"
+    Nothing -> println "set DISCORD_TOKEN"
     Just t ->
       let b =
             bot t
@@ -45,8 +45,8 @@ main u =
               |> withHandlers { handlers | message = onMessage }
               |> registerGlobally
       in case run b of
-        Ok _ -> putStrLn "stopped"
-        Err e -> putStrLn (errorMessage e)
+        Ok _ -> println "stopped"
+        Err e -> println (errorMessage e)
 ```
 
 [`examples/PingPong`](examples/PingPong) is that bot, ready to run with a

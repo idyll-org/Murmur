@@ -6,11 +6,11 @@ version = 1
 [[package]]
 name = "Base64"
 source = "git+https://github.com/idyll-org/Base64?branch=main"
-rev = "073e6b423cf29d32eed140016454e64cdd4cda99"
-tree = "f166ae8de2dba4ee0abf3a834ad48332c5cf37dc"
+rev = "7bbad1a9effa6dce10ab7acf030415e96b0e9ef8"
+tree = "fa884e938c6b381b55f9068409a64a9254603b27"
 
 [[package]]
 name = "WebSocket"
 source = "git+https://github.com/idyll-org/WebSocket?branch=main"
-rev = "f0043a6fb498484ec1e74ad9b115126d5dddafe0"
-tree = "614cade76780efabfa991c683595764a04f097d7"
+rev = "ee30e840646ee3dc4d16c389f98dbc8427b2852e"
+tree = "c07015319132d87b91bc95ad7d07f361ec71215b"

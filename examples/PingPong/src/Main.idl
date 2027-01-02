@@ -39,12 +39,12 @@ onMessage ctx m
   | otherwise = ()
 
 onReady : Context -> ReadyInfo -> () ! Eff
-onReady ctx r = putStrLn "ready as ${User.username (ReadyInfo.user r)}"
+onReady ctx r = println "ready as ${User.username (ReadyInfo.user r)}"
 
 main : () -> () ! Eff
 main u =
   case getEnv "DISCORD_TOKEN" of
-    Nothing -> putStrLn "set DISCORD_TOKEN to the bot's token"
+    Nothing -> println "set DISCORD_TOKEN to the bot's token"
     Just t ->
       let b =
             withHandlers { handlers | ready = onReady, message = onMessage } (withCommands (V.fromList (ping :: echo :: Nil)) (withIntents (V.fromList (Guilds :: GuildMessages :: MessageContent :: Nil)) (bot t)))
@@ -53,5 +53,5 @@ main u =
               Just g -> registerIn g b
               Nothing -> registerGlobally b
       in case run registered of
-        Ok _ -> putStrLn "stopped"
-        Err e -> putStrLn (errorMessage e)
+        Ok _ -> println "stopped"
+        Err e -> println (errorMessage e)
