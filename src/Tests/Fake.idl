@@ -49,7 +49,7 @@ fakeApi answer =
             case Net.port l of
               Ok p -> p
               Err _ -> 0
-          seen = Stm.newTVarIO V.empty
+          seen = Stm.newNow V.empty
           t =
             Thread.spawn (\u ->
               Http.onItsOwn (\v ->
@@ -58,13 +58,13 @@ fakeApi answer =
 
 keep : TVar (Vector Request) -> Request -> Int ! Stm
 keep seen req =
-  let before = Stm.readTVar seen
-      w = Stm.writeTVar seen (V.pushBack before req)
+  let before = Stm.read seen
+      w = Stm.write seen (V.pushBack before req)
   in V.len before
 
 @pub
 requests : Api -> Vector Request ! Eff
-requests api = Stm.readTVarIO api.seen
+requests api = Stm.readNow api.seen
 
 @pub
 shutdown : Api -> () ! Eff
@@ -80,7 +80,7 @@ awaitSeen seen n = awaitFrom seen n 40
 @terminating
 awaitFrom : TVar (Vector Request) -> Int -> Int -> Vector Request ! Eff
 awaitFrom seen n tries =
-  let got = Stm.readTVarIO seen
+  let got = Stm.readNow seen
   in if V.len got >= n or tries <= 0 then got else let s = sleep 50 in awaitFrom seen n (tries - 1)
 
 @pub
@@ -110,9 +110,9 @@ alone body =
   handle body () with
     return x -> x
     abort m k ->
-      let a = putErr "a test's thread gave up: "
-          b = putErr m
-      in putErr "\n"
+      let a = writeError "a test's thread gave up: "
+          b = writeError m
+      in writeError "\n"
 
 -- What `body` answers, if it answers within `ms` milliseconds; `Nothing`
 -- if it does not, or gives up. It runs on a thread of its own, cancelled
@@ -139,9 +139,9 @@ guarded body =
   handle body () with
     return x -> Just x
     abort m k ->
-      let a = putErr "a test's thread gave up: "
-          b = putErr m
-          c = putErr "\n"
+      let a = writeError "a test's thread gave up: "
+          b = writeError m
+          c = writeError "\n"
       in Nothing
 
 -- --- the gateway -------------------------------------------------------------

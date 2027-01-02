@@ -3,7 +3,7 @@
 --
 --   main : () -> () ! Eff
 --   main u = case getEnv "DISCORD_TOKEN" of
---     Nothing -> putStrLn "set DISCORD_TOKEN"
+--     Nothing -> println "set DISCORD_TOKEN"
 --     Just t -> report (run (registerGlobally (withCommands (V.singleton ping) (withIntents (V.fromList #[Guilds, GuildMessages]) (bot t)))))
 --
 -- `run` asks Discord where its gateway is, connects, and from then on
@@ -301,9 +301,9 @@ alone body =
   handle body () with
     return x -> x
     abort m k ->
-      let a = putErr "a thread of the bot gave up: "
-          b = putErr m
-      in putErr "\n"
+      let a = writeError "a thread of the bot gave up: "
+          b = writeError m
+      in writeError "\n"
 
 -- Connect `b` to the gateway and keep it there: `Ok ()` when a handler
 -- stops it, or the error it could not go on after.
@@ -320,8 +320,8 @@ run b =
       if not named and not (trusted url)
         then Err (Gateway 0 "the API gave a gateway that is not wss:// on discord.gg: ${redact (Bot.token b) url}")
         else let events = Thread.newChannel ()
-                 queued = Stm.newTVarIO 0
-                 slots = Stm.newTVarIO (Bot.concurrency b)
+                 queued = Stm.newNow 0
+                 slots = Stm.newNow (Bot.concurrency b)
                  pool = Thread.spawn (\u -> alone (\v -> dispatcher b events queued slots))
                  s = G.session (Bot.token b) (Bot.intents b) (Bot.shard b) (Bot.shards b)
                  start =
@@ -408,7 +408,7 @@ connectLoop run s resuming wait =
                         beat =
                           Beat {
                             task = Nothing,
-                            ticks = Stm.newTVarIO 0,
+                            ticks = Stm.newNow 0,
                             seen = 0,
                             minuteStart = clock (),
                             sent = 0,
@@ -463,7 +463,7 @@ connection run s ws beat
           Log.warn "gateway: no HELLO in ${Timing.helloTimeout (Bot.timing b)} ms; connecting again"
     in Again run s (G.canResume s) 0
   | otherwise =
-    let ticks = Stm.readTVarIO (Beat.ticks beat)
+    let ticks = Stm.readNow (Beat.ticks beat)
     in if ticks > Beat.seen beat
       then apply run s ws { beat | seen = ticks } G.Input.Beat
       else case flush (Run.ctx run) ws (minute beat) of
@@ -508,8 +508,8 @@ sendOne ws sent text =
 
 takeSome : TVar (Vector String) -> Int -> Vector String ! Stm
 takeSome q n =
-  let xs = Stm.readTVar q
-  in if V.isEmpty xs then V.empty else let w = Stm.writeTVar q (V.drop xs n) in V.take xs n
+  let xs = Stm.read q
+  in if V.isEmpty xs then V.empty else let w = Stm.write q (V.drop xs n) in V.take xs n
 
 -- `input`, through the state machine, and its actions carried out.
 apply : Run -> G.Session -> Socket -> Beat -> G.Input -> Next ! Eff
@@ -566,7 +566,7 @@ perform run s ws beat actions i =
 heartbeats : TVar Int -> Int -> Int -> () ! Eff
 heartbeats ticks first interval =
   let w = sleep first
-      t = Stm.atomically (\u -> Stm.modifyTVar ticks (\n -> n + 1))
+      t = Stm.atomically (\u -> Stm.modify ticks (\n -> n + 1))
   in heartbeats ticks (max 50 interval) (max 50 interval)
 
 stopBeat : Beat -> () ! Eff
@@ -602,8 +602,8 @@ emit run0 e =
 -- A place in the queue, if there are fewer than `maxQueued` waiting.
 enqueue : TVar Int -> Bool ! Stm
 enqueue queued =
-  let n = Stm.readTVar queued
-  in if n >= maxQueued then False else let w = Stm.writeTVar queued (n + 1) in True
+  let n = Stm.read queued
+  in if n >= maxQueued then False else let w = Stm.write queued (n + 1) in True
 
 -- The thread that hands events to handlers: each on a thread of its own,
 -- with at most `concurrency` running, until it is sent `Nothing`. A
@@ -614,19 +614,19 @@ dispatcher b events queued slots =
   case Thread.receive events of
     Nothing -> ()
     Just (ctx, e) ->
-      let out = Stm.atomically (\u -> Stm.modifyTVar queued (\n -> n - 1))
+      let out = Stm.atomically (\u -> Stm.modify queued (\n -> n - 1))
           taken = Stm.atomically (\u -> takeSlot slots)
           t =
             Thread.spawn (\u ->
               let ran = alone (\v -> deliver b ctx e)
-              in Stm.atomically (\w -> Stm.modifyTVar slots (\n -> n + 1)))
+              in Stm.atomically (\w -> Stm.modify slots (\n -> n + 1)))
       in dispatcher b events queued slots
 
 takeSlot : TVar Int -> () ! Stm
 takeSlot slots =
-  let n = Stm.readTVar slots
+  let n = Stm.read slots
       c = Stm.check (n > 0)
-  in Stm.writeTVar slots (n - 1)
+  in Stm.write slots (n - 1)
 
 -- An event to the bot's commands, if it is one of theirs, and to its
 -- handler -- unless a command ran it and the handler is a record's.

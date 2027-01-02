@@ -128,7 +128,7 @@ describe e =
     other -> eventName other
 
 note : TVar (Vector String) -> String -> () ! Eff
-note events what = Stm.atomically (\u -> Stm.modifyTVar events (\xs -> V.pushBack xs what))
+note events what = Stm.atomically (\u -> Stm.modify events (\xs -> V.pushBack xs what))
 
 testBot : String -> TVar (Vector String) -> Bot
 testBot gateway events =
@@ -142,7 +142,7 @@ testBot gateway events =
 @terminating
 awaitEvents : TVar (Vector String) -> Int -> Int -> Vector String ! Eff
 awaitEvents events n tries =
-  let got = Stm.readTVarIO events
+  let got = Stm.readNow events
   in if V.len got >= n or tries <= 0
     then got
     else let s = sleep 50 in awaitEvents events n (tries - 1)
@@ -169,7 +169,7 @@ aSessionsLife : () -> () ! Eff
 aSessionsLife u =
   case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           server = spawnEff (\v -> lifecycle l url)
           result = within 20000 (\v -> run (testBot url events))
           script = awaited V.empty server
@@ -220,7 +220,7 @@ aZombieConnectionIsReplaced : () -> () ! Eff
 aZombieConnectionIsReplaced u =
   case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           server = spawnEff (\v -> zombie l url)
           result = within 20000 (\v -> run (testBot url events))
           script = awaited V.empty server
@@ -287,7 +287,7 @@ slashCommandsAreRegisteredAndAnswered u =
   let api = fakeApi answers
   in case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           seen = seenOf api
           server = spawnEff (\v -> commands l url seen)
           b =
@@ -336,7 +336,7 @@ aHandlerTalksBackAndStopsTheBot : () -> () ! Eff
 aHandlerTalksBackAndStopsTheBot u =
   case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           server = spawnEff (\v -> presence l url)
           h = { handlers | ready = \ctx r -> setPresence ctx "idle" "chess", message = onStop }
           b = withHandlers h (testBot url events)
@@ -373,7 +373,7 @@ churned : Bool -> (Int, Int) ! Eff
 churned afterIdentify =
   case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           until = nowMs () + 6000
           server = spawnEff (\v -> churn l until afterIdentify 0)
           result = within 40000 (\v -> run (testBot url events))
@@ -419,7 +419,7 @@ aHelloWithoutAnIntervalIsRefused : () -> () ! Eff
 aHelloWithoutAnIntervalIsRefused u =
   case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           server = spawnEff (\v -> noInterval l)
           result = within 20000 (\v -> run (testBot url events))
           script = awaited V.empty server
@@ -451,7 +451,7 @@ aRecordsInteractionHandlerSeesOnlyWhatNoCommandRan u =
   let api = fakeApi (\n req -> Http.text 204 "")
   in case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           seen = seenOf api
           server = spawnEff (\v -> twoInteractions l url seen)
           h = { handlers | interaction = \ctx i -> note events "interaction ${Interaction.id i}" }
@@ -488,7 +488,7 @@ shortSessions : Bool -> (Int, Int) ! Eff
 shortSessions fresh =
   case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           until = nowMs () + 6000
           server = spawnEff (\v -> shortLived l url until fresh 0)
           result = within 40000 (\v -> run (testBot url events))
@@ -529,7 +529,7 @@ aGatewayThatNeverSaysHello : () -> () ! Eff
 aGatewayThatNeverSaysHello u =
   case gatewayListener () of
     (l, url) ->
-      let events = Stm.newTVarIO V.empty
+      let events = Stm.newNow V.empty
           server = spawnEff (\v -> noHello l)
           b =
             withTiming { timing | poll = 50, jitter = 0, helloTimeout = 1000 } (testBot url events)

@@ -7,10 +7,10 @@
 --
 --   main : () -> () ! Eff
 --   main u = case getEnv "DISCORD_TOKEN" of
---     Nothing -> putStrLn "set DISCORD_TOKEN"
+--     Nothing -> println "set DISCORD_TOKEN"
 --     Just t -> case run (registerGlobally (withCommands (V.singleton ping) (bot t))) of
 --       Ok _ -> ()
---       Err e -> putStrLn (errorMessage e)
+--       Err e -> println (errorMessage e)
 --
 -- A bot is a value: `bot token`, then the `with…` functions -- intents,
 -- commands, a handler for events (`on`, one function of every `Event`; or

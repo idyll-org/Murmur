@@ -30,8 +30,8 @@ detached r applicationId =
   Context {
     rest = r,
     applicationId = applicationId,
-    outbox = Stm.newTVarIO V.empty,
-    stopping = Stm.newTVarIO False
+    outbox = Stm.newNow V.empty,
+    stopping = Stm.newNow False
   }
 
 -- The client a context's requests go through.
@@ -57,12 +57,12 @@ withApplication id ctx = { ctx | applicationId = id }
 -- Ask the bot to stop: the gateway closes with 1000 and `run` returns.
 @pub
 stop : Context -> () ! Eff
-stop ctx = let s = ctx.stopping in Stm.atomically (\u -> Stm.writeTVar s True)
+stop ctx = let s = ctx.stopping in Stm.atomically (\u -> Stm.write s True)
 
 -- Whether the bot has been asked to stop.
 @pub
 stopped : Context -> Bool ! Eff
-stopped ctx = Stm.readTVarIO ctx.stopping
+stopped ctx = Stm.readNow ctx.stopping
 
 -- Send a payload on the gateway, `op` and `d`: it goes between messages,
 -- within a quarter of a second.
@@ -71,7 +71,7 @@ sendGateway : Context -> Int -> Json -> () ! Eff
 sendGateway ctx op d =
   let text = J.render (J.jObject (V.fromList (("op", J.jInt op) :: ("d", d) :: Nil)))
       q = ctx.outbox
-  in Stm.atomically (\u -> Stm.modifyTVar q (\xs -> V.pushBack xs text))
+  in Stm.atomically (\u -> Stm.modify q (\xs -> V.pushBack xs text))
 
 -- Set the bot's presence: `status` is "online", "idle", "dnd" or
 -- "invisible", and `playing` what it is shown playing ("" for nothing).
