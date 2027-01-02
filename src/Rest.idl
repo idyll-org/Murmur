@@ -15,6 +15,8 @@
 -- -- each event's handler has it, in its `Context` -- waits on the same
 -- buckets.
 
+use Std.Char as C
+use Std.Collections.Array as Array
 use Std.Net as Net
 use Std.Tls as Tls
 use Std.Http as Http
@@ -31,7 +33,6 @@ use Std.Tuple (fst, snd)
 use Std.Bool (not)
 use Std.Num.Int (max, min)
 use Std.Bytes as Bytes
-use Std.Bytes (stringToBytes, bytesToString, bytesToHex)
 use Murmur.Secret (Token, reveal, redact)
 use Murmur.Decode (str, int, millis, bool, field)
 use Murmur.RateLimit as RL
@@ -198,7 +199,7 @@ checkHeader found h =
             else Nothing
 
 controlChar : Char -> Bool
-controlChar c = charCode c < 32 or charCode c == 127
+controlChar c = C.code c < 32 or C.code c == 127
 
 -- Headers a caller may not set: this package sets them, and a second of
 -- any would make the request mean something else.
@@ -215,7 +216,7 @@ tokenChar : Char -> Bool
 tokenChar c = segmentChar c and c != '@' and c != '.'
 
 queryChar : Char -> Bool
-queryChar c = charCode c > 32 and charCode c < 127
+queryChar c = C.code c > 32 and C.code c < 127
 
 -- An `X-Audit-Log-Reason` header with its value percent-encoded.
 encodeReason : (String, String) -> (String, String)
@@ -227,9 +228,9 @@ encodeReason h
 @pub
 percentEncode : String -> String
 percentEncode s =
-  let b = stringToBytes s
-  in V.range 0 (arrayLen b)
-    |> V.map (\i -> escapeByte (toInt (arrayGetOr (toUInt8 0) b i)))
+  let b = Bytes.fromString s
+  in V.range 0 (Array.length b)
+    |> V.map (\i -> escapeByte (toInt (Array.getOr (toUInt8 0) b i)))
     |> V.toList
     |> S.concatAll
 
@@ -237,8 +238,8 @@ escapeByte : Int -> String
 escapeByte c
   | (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57)
     or c == 45 or c == 46 or c == 95 or c == 126 =
-    bytesToString (Bytes.push Bytes.empty c)
-  | otherwise = "%" ++ S.toUpper (bytesToHex (Bytes.push Bytes.empty c))
+    Bytes.toString (Bytes.push Bytes.empty c)
+  | otherwise = "%" ++ S.toUpper (Bytes.toHex (Bytes.push Bytes.empty c))
 
 @terminating
 attempt
@@ -333,7 +334,7 @@ exchange r method path body extra =
               let t = Net.setTimeout s 30000
                   payload =
                     case body of
-                      Just j -> stringToBytes (J.render j)
+                      Just j -> Bytes.fromString (J.render j)
                       Nothing -> Bytes.empty
                   host =
                     if urlPort u == 80 or urlPort u == 443
@@ -344,8 +345,8 @@ exchange r method path body extra =
                       Just _ -> V.singleton ("Content-Type", "application/json")
                       Nothing -> V.empty
                   sized =
-                    if arrayLen payload > 0 or method == "POST" or method == "PUT" or method == "PATCH"
-                      then V.singleton ("Content-Length", showInt (arrayLen payload))
+                    if Array.length payload > 0 or method == "POST" or method == "PUT" or method == "PATCH"
+                      then V.singleton ("Content-Length", showInt (Array.length payload))
                       else V.empty
                   auth =
                     if needsAuth path
@@ -357,7 +358,7 @@ exchange r method path body extra =
                   sent =
                     case Net.writeText s head of
                       Err why -> Err why
-                      Ok _ -> if arrayLen payload == 0 then Ok () else Net.write s payload
+                      Ok _ -> if Array.length payload == 0 then Ok () else Net.write s payload
                   got =
                     case sent of
                       Err why -> Err why
